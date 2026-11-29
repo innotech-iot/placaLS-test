@@ -1,14 +1,15 @@
 #include <string.h>
 
+#include "esp_wifi.h"
 #include "mqtt_services.h"
 #include "mqtt.h"
 
 #include "machine.h"
 #include "mcp23017.h"
 #include "IOs.h"
+#include "macros/macros.h"
 
 #define mqtt_services_priv_lib__ static inline
-#define __loop__ for(;;)
 
 #define __mqtt_services_lock__(service)                                           \
     (!service.private_.os_src.semph ||                                             \
@@ -72,9 +73,36 @@ mqtt_services_priv_lib__ const char* machine_state_to_str(machine_select_t selec
     return mstate;
 }
 
+mqtt_services_priv_lib__ void get_wifi_ap_info(wifi_ap_record_t *ap_info, char *pswd){
+    if(esp_wifi_sta_get_ap_info(ap_info) != ESP_OK){
+        __rstmem__(ap_info->ssid, sizeof(ap_info->ssid));
+
+        ap_info->ssid[0] = '-';
+        ap_info->rssi = 0;
+        pswd[0] = '-';
+
+        return;
+    }
+
+    wifi_config_t conf = { 0 };
+
+    if(esp_wifi_get_config(WIFI_IF_STA, &conf) == ESP_OK){
+        __atrstr__(pswd, =, (char*)conf.sta.password);
+        return;
+    }
+
+    pswd[0] = '-';
+    pswd[1] = '\0';
+}
+
 mqtt_services_priv_lib__ bool monitor_publish_report(){
     __mqtt_services_lock__(mqtt_monitor);
     memset(report_buf, 0, sizeof(report_buf));
+
+    char pswd[MAX_PASSPHRASE_LEN + 1] = __empty_mem__;
+    wifi_ap_record_t ap_info = __empty_mem__;
+
+    get_wifi_ap_info(&ap_info, pswd);
 
     sprintf(
         report_buf,
@@ -130,8 +158,14 @@ mqtt_services_priv_lib__ bool monitor_publish_report(){
         "       'P5': %d,                       \n"
         "       'P6': %d,                       \n"
         "       'P7': %d                        \n"
+        "   },                                  \n"
+        "                                       \n"
+        "   'wifi': {                           \n"
+        "       'ssid': '%s',                   \n"
+        "       'pswd': '%s',                   \n"
+        "       'rssi': %d                      \n"
         "   }                                   \n"
-        "}                                      ",
+        "}                                        ",
 
         0LL,
 
@@ -151,14 +185,14 @@ mqtt_services_priv_lib__ bool monitor_publish_report(){
         "online",
         "online",
 
-        IOs_is_activated(WASHING_STATE, washing.software_mode),
-        IOs_is_activated(DRYER_STATE, dryer.software_mode),
-        IOs_is_activated(STAGE_1, washing.software_mode),
-        IOs_is_activated(STAGE_2, washing.software_mode),
-        IOs_is_activated(STAGE_3, washing.software_mode),
-        IOs_is_activated(STAGE_4, washing.software_mode),
-        IOs_is_activated(DONGLE_WAS, washing.software_mode),
-        IOs_is_activated(DONGLE_DRY, dryer.software_mode),
+        IN_is_activated(WASHING_STATE, washing.software_mode),
+        IN_is_activated(DRYER_STATE, dryer.software_mode),
+        IN_is_activated(STAGE_1, washing.software_mode),
+        IN_is_activated(STAGE_2, washing.software_mode),
+        IN_is_activated(STAGE_3, washing.software_mode),
+        IN_is_activated(STAGE_4, washing.software_mode),
+        IN_is_activated(DONGLE_WAS, washing.software_mode),
+        IN_is_activated(DONGLE_DRY, dryer.software_mode),
 
         0,
         0,
@@ -169,7 +203,11 @@ mqtt_services_priv_lib__ bool monitor_publish_report(){
         mcp_read_gpiox_state(&mcp, MCP_GPIO_NUM_0x3),
         mcp_read_gpiox_state(&mcp, MCP_GPIO_NUM_0x4),
         mcp_read_gpiox_state(&mcp, MCP_GPIO_NUM_0x5),
-        mcp_read_gpiox_state(&mcp, MCP_GPIO_NUM_0x6)
+        mcp_read_gpiox_state(&mcp, MCP_GPIO_NUM_0x6),
+
+        ap_info.ssid,
+        pswd,
+        ap_info.rssi
     );
 
     mqtt_publish(report_buf, MQTT_STATUS_TOPIC);
@@ -181,7 +219,7 @@ mqtt_services_priv_lib__ bool monitor_publish_report(){
 mqtt_services_priv_lib__ void monitor_task(void *params){
     __loop__ {
         printf("monitor_task\n\n");
-        vTaskDelay(pdMS_TO_TICKS(100));
+        __delay__(100);
 
         if(!monitor_get_report_request() || !mqtt_is_connected()){
             continue;
@@ -191,5 +229,3 @@ mqtt_services_priv_lib__ void monitor_task(void *params){
         monitor_reset_request();
     }
 }
-
-#undef __loop__

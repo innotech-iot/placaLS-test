@@ -1,7 +1,10 @@
 #include "mcp23017.h"
 
-#include <Adafruit_MCP23X17.h>
 #include <Arduino.h>
+#include <Adafruit_MCP23X17.h>
+
+#define I2C_SDA 8
+#define I2C_SCL 9
 
 static Adafruit_MCP23X17 mcp_driver;
 mcp23017_t mcp = { 0 };
@@ -11,8 +14,18 @@ bool mcp_init(mcp23017_t *mcp){
         return false;
     }
 
+    Wire.begin(I2C_SDA, I2C_SCL);
+
     mcp->started = mcp_driver.begin_I2C();
     mcp->error = !mcp->started;
+
+    if(mcp->started){
+        for(uint8_t pin = 0; pin < 8; pin++){
+            mcp_driver.pinMode(pin, OUTPUT);
+        }
+
+        mcp_driver.writeGPIOA(0xFF);
+    }
 
     return mcp->started;
 }
@@ -76,24 +89,22 @@ bool mcp_write(mcp23017_t *mcp, mcp_gpio_num_t gpio, bool value){
 }
 
 bool mcp_read_gpiox_state(mcp23017_t *mcp, mcp_gpio_num_t gpio){
-    // int gpio_ = (int)gpio;
+    int gpio_ = (int)gpio;
 
-    // if(gpio_ < 0 || gpio_ > MCP_GPIO_NUM_0xF){
-    //     mcp->error = true;
-    //     return false;
-    // }
+    if(gpio_ < 0 || gpio_ > MCP_GPIO_NUM_0xF){
+        mcp->error = true;
+        return false;
+    }
 
-    // uint8_t gpiox;
+    uint8_t gpiox;
 
-    // if(gpio_ <= MCP_GPIO_NUM_0x7){
-    //     gpiox = mcp_driver.readGPIOA();
-    // } 
+    if(gpio_ <= MCP_GPIO_NUM_0x7){
+        gpiox = mcp_driver.readGPIOA();
+    } 
     
-    // else {
-    //     gpiox = mcp_driver.readGPIOB();
-    // }
+    else {
+        gpiox = mcp_driver.readGPIOB();
+    }
 
-    // return (bool)gpiox;
-
-    return true;
+    return (bool)gpiox;
 }

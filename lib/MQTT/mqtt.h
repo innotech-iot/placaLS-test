@@ -5,7 +5,7 @@
 #include "esp_err.h"
 
 #define MQTT_BUFFER_SIZE 4096
-#define MQTT_DEFAULT_URI "mqtt://192.168.0.40:1883"
+#define MQTT_DEFAULT_URI "mqtt://192.168.0.9:1883"
 // "mqtts://mqtt-staging.laundryin.com.br:43703"
 
 typedef struct {

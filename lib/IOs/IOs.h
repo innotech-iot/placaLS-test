@@ -28,11 +28,11 @@ typedef enum {
 } analog_inputs_num_t;
 
 typedef enum {
-    RELE_LAV = 0,
-    RELE_SEC,
-    LED_ENERGIA,
+    RELAY_WAS = 0,
+    RELAY_DRY,
+    LED_ENERGY,
     LED_WIFI,
-    LED_SERVIDOR,
+    LED_SERVER,
     MCP_RESET,
     OUTPUTS_PIN_COUNT
 } outputs_num_t;
@@ -51,8 +51,10 @@ extern "C" {
 #endif
 
 void IOs_start();
-void IOs_read_task_(void *params);
-bool IOs_is_activated(int in_num, bool read_software);
+bool IN_is_activated(int in_num, bool read_software);
+
+void OUT_activate(int out_num);
+void OUT_deactivate(int out_num);
 
 #ifdef __cplusplus
 }

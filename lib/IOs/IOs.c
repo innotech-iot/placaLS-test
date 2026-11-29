@@ -1,9 +1,8 @@
 #include "IOs.h"
 #include "get_time.h"
 #include "FreeRTOS.h"
-
-#define EMPTY_BUFFER { 0 }
-#define __loop__ for(;;)
+#include "mcp23017.h"
+#include "macros/macros.h"
 
 #define __ios_priv_lib__ static inline
 
@@ -18,21 +17,22 @@ const gpio_num_t dinputs_gpio[DINPUTS_PIN_COUNT] = {
 };
 
 const gpio_num_t outputs_gpio[OUTPUTS_PIN_COUNT] = {
-    [RELE_LAV]     = GPIO_NUM_5,
-    [RELE_SEC]     = GPIO_NUM_6,
-    [LED_ENERGIA]  = GPIO_NUM_18,
+    [RELAY_WAS]     = GPIO_NUM_5,
+    [RELAY_DRY]     = GPIO_NUM_6,
+    [LED_ENERGY]  = GPIO_NUM_18,
     [LED_WIFI]     = GPIO_NUM_10,
-    [LED_SERVIDOR] = GPIO_NUM_11,
+    [LED_SERVER] = GPIO_NUM_11,
     [MCP_RESET]    = GPIO_NUM_41
 };
 
-IO_t hardware_in[DINPUTS_PIN_COUNT + AINPUTS_PIN_COUNT] = EMPTY_BUFFER;
-IO_t outputs[OUTPUTS_PIN_COUNT] = EMPTY_BUFFER;
+IO_t hardware_in[DINPUTS_PIN_COUNT + AINPUTS_PIN_COUNT] = __empty_mem__;
+IO_t outputs[OUTPUTS_PIN_COUNT] = __empty_mem__;
 
-IO_t software_in[DINPUTS_PIN_COUNT + AINPUTS_PIN_COUNT] = EMPTY_BUFFER;
+IO_t software_in[DINPUTS_PIN_COUNT + AINPUTS_PIN_COUNT] = __empty_mem__;
 
-void IOs_read_task_(void *params);
+void IN_read_task_(void *params);
 __ios_priv_lib__ void check_switch_state_(bool read, int i);
+__ios_priv_lib__ void OUT_set_state(int out_num, int state);
 
 void IOs_start(){
     for(int i = 0; i < DINPUTS_PIN_COUNT; i++){
@@ -45,21 +45,40 @@ void IOs_start(){
         hardware_in[i].act_condition   = i <= STAGE_4 ? ACTIVATE_IN_LOW : ACTIVATE_IN_HIGH;
     }
 
-    /** Delay to normalize readings */
-    vTaskDelay(pdMS_TO_TICKS(10));
-    xTaskCreate(IOs_read_task_, "IOs-Read", 2048, NULL, 1, NULL);
+    for(int i = 0; i < OUTPUTS_PIN_COUNT; i++){
+        gpio_set_direction(outputs_gpio[i], GPIO_MODE_OUTPUT);
+
+        outputs[i].gpio          = outputs_gpio[i];
+        outputs[i].state         = 0;
+        outputs[i].act_condition = i == MCP_RESET ? ACTIVATE_IN_LOW : ACTIVATE_IN_HIGH;
+
+        /** Should be start disabled */
+        OUT_deactivate(i);
+    }
+
+    /** Pulse to disable MCP reset pin */
+    OUT_activate(MCP_RESET);
+    __delay__(10);
+    OUT_deactivate(MCP_RESET);
+    __delay__(10);
+
+    if(!mcp_init(&mcp)){
+        printf("fail to init MCP23017\n\n");
+    }
+
+    xTaskCreate(IN_read_task_, "IN-Read", 2048, NULL, 1, NULL);
     /** Pause to wait IOs_read_task done first readings */
-    vTaskDelay(pdMS_TO_TICKS(500));
+    __delay__(500);
 }
 
-void IOs_read_task_(void *params){
+void IN_read_task_(void *params){
     __loop__ {
-        int curr_reads[DINPUTS_PIN_COUNT] = EMPTY_BUFFER;
+        int curr_reads[DINPUTS_PIN_COUNT] = __empty_mem__;
 
         for(int i = 0; i < DINPUTS_PIN_COUNT; i++){
             curr_reads[i] = gpio_get_level(hardware_in[i].gpio) ? 1 : 0;
             /** Small debounse */
-            vTaskDelay(pdMS_TO_TICKS(5));
+            __delay__(5);
             /** Done new read */
             int read = gpio_get_level(hardware_in[i].gpio) ? 1 : 0;
 
@@ -70,16 +89,34 @@ void IOs_read_task_(void *params){
             check_switch_state_(read, i);
         }
 
-        vTaskDelay(pdMS_TO_TICKS(10));
+        __delay__(10);
     }
 }
 
-bool IOs_is_activated(int in_num, bool read_software){
+bool IN_is_activated(int in_num, bool read_software){
     if(in_num < WASHING_STATE){
         return !read_software ? hardware_in[in_num].state : software_in[in_num].state;
     }
 
     return software_in[in_num].state;
+}
+
+void OUT_activate(int out_num){
+    OUT_set_state(out_num, 1);
+}
+
+void OUT_deactivate(int out_num){
+    OUT_set_state(out_num, 0);
+}
+
+__ios_priv_lib__ void OUT_set_state(int out_num, int state){
+    if(out_num < 0 || out_num > OUTPUTS_PIN_COUNT){
+        return;
+    }
+
+    outputs[out_num].state = state;
+    int pin_act = state ? outputs[out_num].act_condition : !outputs[out_num].act_condition;
+    gpio_set_direction(outputs[out_num].gpio, pin_act);
 }
 
 __ios_priv_lib__ void check_switch_state_(bool read, int i){
@@ -100,6 +137,3 @@ __ios_priv_lib__ void check_switch_state_(bool read, int i){
         hardware_in[i].same_state_tm = 0;
     }
 }
-
-#undef EMPTY_BUFFER
-#undef __loop__

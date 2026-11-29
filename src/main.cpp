@@ -2,74 +2,45 @@
 #include <Wire.h>
 #include <WiFi.h>
 
-// #include "fs.hpp"
-#include "mqtt.h"
-#include "mqtt_services.h"
-#include "get_time.h"
 #include "IOs.h"
 #include "LittleFS.h"
+#include "wifi.hpp"
+#include "factory_conf.h"
+#include "macros/macros.h"
 
-// #define I2C_SDA 8
-// #define I2C_SCL 9
-
-extern uint8_t connected;
+void invalid_state_mode();
 
 void setup(){
-    printf("--lfs begin: %d\n\n", LittleFS.begin(true, "/lfs", 10, "littlefs"));
+    /** 1. Initialize GPIOs/MCP23017 */
+    IOs_start();
 
-    /** Init esp32s3 peripherals */
-    
+    /** 2. Initialize littlefs. If fail: blink led (Toggle state in 3s) */
+    if(!LittleFS.begin(true, "/lfs", 10, "littlefs")){
+        invalid_state_mode();
+    }
 
-    delay(2000);
+    __rstmem__(&factory_file, sizeof(factory_file));
+    factory_file.conf.broker.has_tls = false;
+    factory_file.conf.broker.port = 1883;
+    __atrstr__(factory_file.conf.broker.hostname, =, "192.168.0.9");
 
-    mqtt_conn_t conn = { 0 };
-    conn.uri = MQTT_DEFAULT_URI;
-    conn.client_id = "laundry-AABBCCDDEEFF";
+    factory_file.conf.wifi.net_useds = USE_NET_1;
+    __atrstr__(factory_file.conf.wifi.network_1.ssid, =, "EtaDaSa_2.4");
+    __atrstr__(factory_file.conf.wifi.network_1.pswd, =, "etasamdani");
 
-    printf("mqtt err: %d\n\n", (int)mqtt_connection(&conn));
+    wifi_init();
 }
 
 void loop(){
-    // bool already_start_mqtt_services = false;
-    // int64_t start = 0;
-
-    // for(;;){
-    //     if(!already_start_mqtt_services){
-    //         mqtt_services_init();
-    //         already_start_mqtt_services = true;
-    //         printf("mqtt services started\n\n");
-    //     }
-
-    //     int64_t now = get_tm_ms();
-
-    //     if(now - start >= 2000){
-    //         mqtt_monitor_request_status_update();
-    //         start = now;
-    //     }
-    // }
-
-    for(;;){
-        FILE *file = fopen("/lfs/test.txt", "r");
-
-        if(file){
-            char buf[256] = { 0 };
-            size_t nread = fread(buf, sizeof(char), sizeof(buf), file);
-            buf[nread] = '\0';
-            printf("buf: %s\n", buf);
-            fclose(file);
-        }
-
-        delay(3000);
-    }
+    __delay__(100);
 }
 
-void connect_on_wifi(){
-    WiFi.disconnect();
-
-    while(!WiFi.isConnected()){
-        WiFi.disconnect();
-        WiFi.begin("EtaDaSa_2.4", "etasamdani");
-        delay(5000);
+void invalid_state_mode(){
+    __loop__ {
+        OUT_activate(LED_ENERGY);
+        __delay__(3000);
+        OUT_deactivate(LED_ENERGY);
+        __delay__(3000);
     }
 }
 

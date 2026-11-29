@@ -1,7 +1,9 @@
 #include <WiFi.h>
 
+#include "wifi.hpp"
 #include "mqtt.h"
 #include "factory_conf.h"
+#include "macros/macros.h"
 
 static void wifi_task(void *params);
 
@@ -36,7 +38,7 @@ static bool connect_best_registered_network(factory_conf_t *conf){
         int rssi = WiFi.RSSI(i);
 
         for(int n = 0; n < 4; n++){
-            if(!(conf->wifi.net_useds & (1U << n))){
+            if(!GET_IF_NET_X_IS_USED(conf->wifi.net_useds, n)){
                 continue;
             }
 
@@ -119,18 +121,18 @@ static void connect_to_broker(factory_conf_t *conf){
 static void wifi_task(void *params){
     factory_conf_t *conf = (factory_conf_t*)params;
 
-    for(;;){
+    __loop__ {
         if(WiFi.status() != WL_CONNECTED){
             connect_best_registered_network(conf);
             uint32_t start = millis();
 
             while(WiFi.status() != WL_CONNECTED && millis() - start < 10000){
-                vTaskDelay(pdMS_TO_TICKS(100));
+                __delay__(100);
             }
 
             if(WiFi.status() != WL_CONNECTED){
                 WiFi.disconnect(false);
-                vTaskDelay(pdMS_TO_TICKS(5000));
+                __delay__(5000);
             }
 
             else {
@@ -139,6 +141,6 @@ static void wifi_task(void *params){
             }
         }
 
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        __delay__(1000);
     }
 }

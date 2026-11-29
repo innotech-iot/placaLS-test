@@ -11,13 +11,21 @@
 
 typedef enum {
     FACTORY_STAGE_0, /** No Wi-Fi/Broker save */
-    FACTORY_STAGE_1  /** Register in Broker stage */
+    FACTORY_STAGE_1, /** Register in Broker stage */
+    FACTORY_STAGE_2  /** Download production firmware */
 } factory_stage_t;
 
 typedef struct {
     char ssid[MAX_SSID_LEN + 1];
     char pswd[MAX_PASSPHRASE_LEN + 1];
 } wifi_data_t;
+
+typedef struct {
+    struct {
+        uint32_t high;
+        uint32_t low;
+    } pulse_ms;
+} insert_coin_t;
 
 typedef struct {
     struct {
@@ -31,7 +39,12 @@ typedef struct {
     struct {
         char     hostname[MAX_MQTT_HOSTNAME_LEN + 1];
         uint16_t port;
-        uint8_t  has_tls;
+
+        /** 
+         * If this field is equal to 1, the factory firmware will not request
+         * certificates from the broker 
+         */
+        uint8_t has_tls;
     } broker;
 
     struct {
@@ -43,6 +56,14 @@ typedef struct {
             uint32_t operating;
             uint32_t idle;
         } current;
+
+        struct {
+            insert_coin_t insert_coin_conf;
+        } washing;
+
+        struct {
+            insert_coin_t insert_coin_conf;
+        } dryer;
     } hardware;
 } factory_conf_t;
 

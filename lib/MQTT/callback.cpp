@@ -29,6 +29,7 @@ typedef enum {
 
 __callback_priv_lib__ void action_req_topic_(char *data);
 __callback_priv_lib__ void log_req_topic_(const char *data);
+__callback_priv_lib__ void set_software_mode(const char *data);
 __callback_priv_lib__ void publish_tx_buf_to_action_topic_(int result);
 __callback_priv_lib__ void set_sw_mode_values_from_arrays(JsonDocument& json, const char *key, int start, int end);
 __callback_priv_lib__ cb_machine_select_t_ machine_is_valid_(const char *mchstr);
@@ -52,7 +53,7 @@ extern "C" void mqtt_callback(const char *topic, char *data){
     }
 
     if(__topic_is__(MQTT_SET_SOFTWARE_MODE)){
-        log_req_topic_(data);
+        set_software_mode(data);
         return;
     }
 
@@ -60,27 +61,19 @@ extern "C" void mqtt_callback(const char *topic, char *data){
 }
 
 __callback_priv_lib__ void action_req_topic_(char *data){
-#define publish_tx_buf_etpjo()  \
-    publish_tx_buf_to_action_topic_((int)ERROR_TO_PARSE_JSON_OBJECT)
-
-#define publish_tx_buf_ic()     \
-    publish_tx_buf_to_action_topic_((int)INVALID_COMMAND)
-
-#define publish_tx_buf_ok()     \
-    publish_tx_buf_to_action_topic_((int)OK)
-
     typedef enum {
-        OK,
         ERROR_TO_PARSE_JSON_OBJECT = -1,
         INVALID_COMMAND            = -2,
+        MACHINE_IS_BUSY            = -3,
+        MACHINE_ALREADY_REQUESTED  = -4,
     } result_t_;
 
-    create_json(publish_tx_buf_etpjo());
+    create_json(publish_tx_buf_to_action_topic_((int)ERROR_TO_PARSE_JSON_OBJECT));
     JsonVariant machine_item = json["machine"];
 
     if(machine_item.isNull() || !machine_item.is<const char*>()){
         json.clear();
-        publish_tx_buf_ic();
+        publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
         return;
     }
 
@@ -89,15 +82,31 @@ __callback_priv_lib__ void action_req_topic_(char *data){
 
     if(machine_select == CB_SEL_NOTHING){
         json.clear();
-        publish_tx_buf_ic();
+        publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
         return;
     }
 
-    publish_tx_buf_ok();
+    machine_t *machine = machine_select == CB_SEL_WASHING ? &washing : &dryer;
 
-#undef publish_tx_buf_etpjo
-#undef publish_tx_buf_ic
-#undef publish_tx_buf_ok
+    if(!machine->history.state == MACHINE_BUSY){
+        json.clear();
+        publish_tx_buf_to_action_topic_((int)MACHINE_IS_BUSY);
+        return;
+    }
+
+    if(machine_get_request_from_history(machine->select)){
+        json.clear();
+        publish_tx_buf_to_action_topic_((int)MACHINE_ALREADY_REQUESTED);
+        return;
+    }
+
+    JsonVariant coins = json["coins"];
+
+    if(coins.isNull() || !coins.is<int>()){
+        json.clear();
+        publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
+        return;
+    }
 }
 
 __callback_priv_lib__ void log_req_topic_(const char *data){
@@ -158,7 +167,7 @@ __callback_priv_lib__ void set_sw_mode_values_from_arrays(JsonDocument& json, co
         if(array.size() == (end - start + 1)){
             for(int i = start; i <= end; i++){
                 if(array[i].is<int>()){
-                    software_in[(digital_inputs_num_t)i].state = 
+                    software_in[(digital_inputs_num_t)i].state =
                         array[i].as<int>() ? true : false;
                 }
             }

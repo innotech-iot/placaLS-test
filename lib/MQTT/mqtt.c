@@ -4,11 +4,11 @@
 #include "mqtt.h"
 #include "mqtt_client.h"
 #include "callback.h"
+#include "macros/macros.h"
 
 // #define FACTORY_MODE
 
 #define GENERIC_ID "laundryctrl-AABBCCDDEEFF/"
-#define EMPTY_BUF  { 0 }
 
 #define TOPIC_NAME_LEN(NAME) sizeof(GENERIC_ID NAME)
 
@@ -34,18 +34,18 @@ extern const uint8_t esp_test_01_pem_end[]   asm("_binary_broker_esp_teste_01_pe
 
 esp_mqtt_client_handle_t mqtt = NULL;
 
-char topic_buf[128] = EMPTY_BUF;
-char data_buf[MQTT_BUFFER_SIZE + 1] = EMPTY_BUF;
+char topic_buf[128] = __empty_mem__;
+char data_buf[MQTT_BUFFER_SIZE + 1] = __empty_mem__;
 
-char topic_action_req[TOPIC_NAME_LEN("action/req")]    = EMPTY_BUF;
-char topic_action_res[TOPIC_NAME_LEN("action/res")]    = EMPTY_BUF;
-char topic_log_req[TOPIC_NAME_LEN("log/req")]          = EMPTY_BUF;
-char topic_log_res[TOPIC_NAME_LEN("log/res")]          = EMPTY_BUF;
-char topic_status[TOPIC_NAME_LEN("status")]            = EMPTY_BUF;
-char topic_wash_clean[TOPIC_NAME_LEN("washing/clean")] = EMPTY_BUF;
-char topic_debug[TOPIC_NAME_LEN("debug")]              = EMPTY_BUF;
-char topic_lwt[TOPIC_NAME_LEN("lwt")]                  = EMPTY_BUF;
-char topic_set_sw_mode[TOPIC_NAME_LEN("set/software")] = EMPTY_BUF;
+char topic_action_req[TOPIC_NAME_LEN("action/req")]    = __empty_mem__;
+char topic_action_res[TOPIC_NAME_LEN("action/res")]    = __empty_mem__;
+char topic_log_req[TOPIC_NAME_LEN("log/req")]          = __empty_mem__;
+char topic_log_res[TOPIC_NAME_LEN("log/res")]          = __empty_mem__;
+char topic_status[TOPIC_NAME_LEN("status")]            = __empty_mem__;
+char topic_wash_clean[TOPIC_NAME_LEN("washing/clean")] = __empty_mem__;
+char topic_debug[TOPIC_NAME_LEN("debug")]              = __empty_mem__;
+char topic_lwt[TOPIC_NAME_LEN("lwt")]                  = __empty_mem__;
+char topic_set_sw_mode[TOPIC_NAME_LEN("set/software")] = __empty_mem__;
 
 const topic_t all_topics[MQTT_NUM_OF_TOPICS] = {
     { .topic_buf = topic_action_req,  .topic_name = "action/req"    },
@@ -76,7 +76,7 @@ esp_err_t mqtt_connection(mqtt_conn_t *conn){
         return ESP_OK;
     }
 
-    start_topics_(/* conn->client_id */ "laundryctrl-AABBCCDDEEFF");
+    start_topics_(conn->client_id);
 
 #ifdef FACTORY_MODE
     bool tls_enable = true;
@@ -290,5 +290,3 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
             break;
     }
 }
-
-#undef EMPTY_BUF

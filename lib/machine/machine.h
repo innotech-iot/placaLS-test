@@ -80,6 +80,7 @@ typedef struct {
     int64_t             t[MAX_PUMPS_USED_PER_STAGE]; /** Duration for which they will remain activated */
     machine_pumps_num_t p[MAX_PUMPS_USED_PER_STAGE]; /** Used pumps */
     uint8_t             r[MAX_PUMPS_USED_PER_STAGE]; /** Number of repetitions */
+    uint8_t             u[MAX_PUMPS_USED_PER_STAGE]; /** Already used pumps */
     uint8_t             c;                           /** Used pumps counter */
 } machine_pumps_t;
 
@@ -88,10 +89,15 @@ typedef struct {
 } machine_stage_t;
 
 typedef struct {
+    machine_bool_t req;
+    uint8_t        coins;
+} machine_request_t;
+
+typedef struct {
     machine_stage_t     stage[NUM_OF_STAGES];
-    machine_bool_t      pumps_already_used[MAX_PUMPS_USED_PER_STAGE];
     machine_stage_num_t stage_num;
     machine_st_t        state;
+    machine_request_t   request;
     machine_bool_t      locked;
     int64_t             start_oper_tm; /** Start operation timestamp */
 } machine_history_t;
@@ -112,6 +118,8 @@ typedef struct {
 
 machine_err_t machine_setup(machine_t *machine, machine_select_t select);
 machine_err_t machine_set_state(machine_t *machine, machine_st_t state);
+machine_err_t machine_set_stage(machine_t *machine, machine_stage_num_t stage_num);
+machine_err_t machine_set_pump_used(machine_t *machine, machine_stage_num_t stage_num, uint8_t pump);
 
 machine_err_t machine_set_stage_pumps(
     machine_t *machine, machine_stage_num_t st_num, 
@@ -120,9 +128,13 @@ machine_err_t machine_set_stage_pumps(
 );
 
 machine_err_t machine_set_locked(machine_t *machine, machine_bool_t locked);
+machine_err_t machine_set_request(machine_select_t select, machine_request_t *request);
+
+machine_bool_t machine_get_request_from_history(machine_select_t select);
 machine_history_t machine_history(machine_t *machine);
 
 bool machine_is_locked(machine_t *machine);
+bool machine_is_free(machine_t *machine);
 
 extern machine_t washing;
 extern machine_t dryer;
