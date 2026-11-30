@@ -26,7 +26,7 @@
 #define __machine_request_guard__(machine)    \
     machine_request_guard(machine);
 
-#define __machine_controller__(machine) 
+#define __machine_controller__(machine)
 
 #define __machine_is_washing__() ( machine->select == MACHINE_WASHING )
 
@@ -37,6 +37,7 @@ typedef void (*machine_controller_t)(void);
 __machine_priv_lib__ void machine_violation_guard(machine_t *machine);
 __machine_priv_lib__ void machine_error_guard(machine_t *machine, bool *already_err);
 __machine_priv_lib__ void machine_request_guard(machine_t *machine);
+__machine_priv_lib__ void machine_run_task(void *params);
 
 __machine_priv_lib__ void washing_controller();
 __machine_priv_lib__ void dryer_controller();
@@ -44,11 +45,18 @@ __machine_priv_lib__ void dryer_controller();
 __machine_priv_lib__ void deactivate_pumps();
 __machine_priv_lib__ void reset_machine_history(machine_t *machine);
 
+void machines_run(){
+    washing_setup();
+    dryer_setup();
+
+    xTaskCreate(machine_run_task, "was-task", 4096, &washing, 1, NULL);
+    xTaskCreate(machine_run_task, "dry-task", 4096, &dryer, 1, NULL);
+}
+
 __machine_priv_lib__ void machine_run_task(void *params){
     machine_t *machine = (machine_t*)params;
 
     bool already_err = machine->history.state == MACHINE_ERROR;
-    machine_stage_num_t last_stage = machine->history.stage_num;
     machine_controller_t machine_ctrl_fn = __machine_is_washing__() ? washing_controller : dryer_controller;
 
     __loop__ {
@@ -115,7 +123,7 @@ __machine_priv_lib__ uint8_t num_of_activates_stages(bool *stages){
 __machine_priv_lib__ int get_stage_activated(bool *stages){
     for(int i = 0; i < 4; i++){
         if(stages[i]){
-            return ++i;
+            return i;
         }
     }
 
@@ -131,12 +139,9 @@ __machine_priv_lib__ mcp_gpio_num_t machine_pump_to_gpio(machine_pumps_num_t pum
 }
 
 __machine_priv_lib__ void activate_stage_pumps(machine_stage_num_t stage_num){
-    if(stage_num < MACHINE_STAGE_1 ||
-       stage_num > MACHINE_STAGE_4){
+    if(stage_num < MACHINE_STAGE_1 || stage_num > MACHINE_STAGE_4){
         return;
     }
-
-    deactivate_pumps();
 
     machine_stage_t *stage = &washing.history.stage[stage_num - MACHINE_STAGE_1];
     machine_pumps_t *pumps = &stage->st_pumps;
@@ -144,17 +149,21 @@ __machine_priv_lib__ void activate_stage_pumps(machine_stage_num_t stage_num){
     for(uint8_t i = 0; i < pumps->c; i++){
         machine_pumps_num_t pump = pumps->p[i];
 
-        if(pump < MACHINE_PUMP_1 || pump > MACHINE_PUMP_7 || pumps->u[pump]){
+        if(pump < MACHINE_PUMP_1 || pump > MACHINE_PUMP_7 || pumps->u[i]){
             continue;
         }
 
+        /*
+         * Garante que nenhuma outra bomba permaneça ligada.
+         */
+        deactivate_pumps();
         mcp_gpio_num_t gpio = machine_pump_to_gpio(pump);
 
         /*
          * LOW = pump ON
          */
         mcp_write(&mcp, gpio, false);
-        int64_t duration = pumps->t[i] * pumps->r[i];
+        int64_t duration = (int64_t)pumps->t[i] * pumps->r[i];
 
         if(duration <= 0){
             duration = 1000;
@@ -167,7 +176,14 @@ __machine_priv_lib__ void activate_stage_pumps(machine_stage_num_t stage_num){
          */
         mcp_write(&mcp, gpio, true);
 
-        machine_set_pump_used(&washing, stage_num, pump);
+        /*
+         * Só marca como usada depois que terminou.
+         *
+         * Se o ESP reiniciar durante o __delay__(),
+         * essa bomba continuará marcada como não usada
+         * e será executada novamente após o reboot.
+         */
+        machine_set_pump_used(&washing, stage_num, i);
     }
 }
 
@@ -176,12 +192,12 @@ __machine_priv_lib__ void insert_coins(machine_t *machine){
     uint8_t coins = machine->history.request.coins;
 
     uint32_t pulse_high = machine->select == MACHINE_WASHING                ?
-        factory_file.conf.hardware.washing.insert_coin_conf.pulse_ms.high   :
-        factory_file.conf.hardware.dryer.insert_coin_conf.pulse_ms.high;
+        factory_file.conf.machines.washing.insert_coin_conf.pulse_ms.high   :
+        factory_file.conf.machines.dryer.insert_coin_conf.pulse_ms.high;
 
     uint32_t pulse_low = machine->select == MACHINE_WASHING                 ?
-        factory_file.conf.hardware.washing.insert_coin_conf.pulse_ms.low    :
-        factory_file.conf.hardware.dryer.insert_coin_conf.pulse_ms.low;
+        factory_file.conf.machines.washing.insert_coin_conf.pulse_ms.low    :
+        factory_file.conf.machines.dryer.insert_coin_conf.pulse_ms.low;
 
     if(coins > 1){
         if(machine->select == MACHINE_WASHING){
@@ -258,32 +274,46 @@ __machine_priv_lib__ void machine_request_guard(machine_t *machine){
 }
 
 __machine_priv_lib__ void washing_controller(){
+    static machine_stage_num_t last_stage;
+    static bool initialized = false;
+
+    if(!initialized){
+        last_stage = washing.history.stage_num;
+        initialized = true;
+    }
+
     if(washing.history.state != MACHINE_BUSY){
         deactivate_pumps();
         return;
     }
 
-    static machine_stage_num_t last_stage = MACHINE_STAGE_I;
     bool stages[NUM_OF_STAGES] = { 0 };
 
     for(int i = 0; i < NUM_OF_STAGES; i++){
-        stages[i] = IN_is_activated((digital_inputs_num_t)i, washing.software_mode);
+        stages[i] = IN_is_activated(
+            (digital_inputs_num_t)i,
+            washing.software_mode
+        );
     }
 
     uint8_t number_of_stages_on = num_of_activates_stages(stages);
 
     if(number_of_stages_on > 1){
-        /** Invalid state */
         deactivate_pumps();
         return;
     }
 
-    machine_stage_num_t curr_stage = washing.history.stage_num;
+    machine_stage_num_t curr_stage = (machine_stage_num_t)get_stage_activated(stages);
 
-    if(curr_stage != last_stage){
+    if(curr_stage == last_stage){
+        activate_stage_pumps(curr_stage);
+    }
+
+    else {
+        machine_set_stage(&washing, curr_stage);
         activate_stage_pumps(curr_stage);
         last_stage = curr_stage;
-        machine_set_stage(&washing, curr_stage);
+
         mqtt_monitor_request_status_update();
     }
 
@@ -291,6 +321,7 @@ __machine_priv_lib__ void washing_controller(){
         if(machine_is_free(&washing)){
             reset_machine_history(&washing);
             mqtt_monitor_request_status_update();
+            last_stage = MACHINE_STAGE_I;
         }
     }
 }
@@ -308,7 +339,7 @@ __machine_priv_lib__ void dryer_controller(){
 
 __machine_priv_lib__ void reset_machine_history(machine_t *machine){
     __rstmem__(machine->history.stage, sizeof(machine->history.stage));
-    __rstmem__(machine->history.request, sizeof(machine->history.request));
+    __rstmem__(&machine->history.request, sizeof(machine->history.request));
 
     machine->history.stage_num = MACHINE_STAGE_I;
     machine->history.start_oper_tm = 0;

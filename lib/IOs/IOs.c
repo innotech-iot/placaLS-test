@@ -17,12 +17,12 @@ const gpio_num_t dinputs_gpio[DINPUTS_PIN_COUNT] = {
 };
 
 const gpio_num_t outputs_gpio[OUTPUTS_PIN_COUNT] = {
-    [RELAY_WAS]     = GPIO_NUM_5,
-    [RELAY_DRY]     = GPIO_NUM_6,
-    [LED_ENERGY]  = GPIO_NUM_18,
-    [LED_WIFI]     = GPIO_NUM_10,
+    [RELAY_WAS]  = GPIO_NUM_5,
+    [RELAY_DRY]  = GPIO_NUM_6,
+    [LED_ENERGY] = GPIO_NUM_18,
+    [LED_WIFI]   = GPIO_NUM_10,
     [LED_SERVER] = GPIO_NUM_11,
-    [MCP_RESET]    = GPIO_NUM_41
+    [MCP_RESET]  = GPIO_NUM_41
 };
 
 IO_t hardware_in[DINPUTS_PIN_COUNT + AINPUTS_PIN_COUNT] = __empty_mem__;
@@ -57,9 +57,11 @@ void IOs_start(){
     }
 
     /** Pulse to disable MCP reset pin */
-    OUT_activate(MCP_RESET);
+    // OUT_activate(MCP_RESET);
+    gpio_set_level(41, 0);
     __delay__(10);
-    OUT_deactivate(MCP_RESET);
+    // OUT_deactivate(MCP_RESET);
+    gpio_set_level(41, 1);
     __delay__(10);
 
     if(!mcp_init(&mcp)){

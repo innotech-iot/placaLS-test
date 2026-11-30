@@ -8,6 +8,15 @@
 #include "IOs.h"
 #include "ArduinoJson.h"
 
+#include "fw_run.h"
+#include "factory_conf.h"
+#include "macros/macros.h"
+
+#if FIRMWARE_RUN == FAC_FW
+#include "fac_run_stage_1.hpp"
+#include "fac_run_stage_2.hpp"
+#endif
+
 #define __callback_priv_lib__ static inline
 
 #define clear_tx_buf() memset(tx_buf, 0, sizeof(tx_buf))
@@ -29,6 +38,10 @@ typedef enum {
 
 __callback_priv_lib__ void action_req_topic_(char *data);
 __callback_priv_lib__ void log_req_topic_(const char *data);
+__callback_priv_lib__ void config_pumps_tm_topic(const char *data);
+__callback_priv_lib__ void config_current_topic(const char *data);
+__callback_priv_lib__ void config_confirm_topic(const char *data);
+__callback_priv_lib__ void broker_recv_doc(const char *data, int doc);
 __callback_priv_lib__ void set_software_mode(const char *data);
 __callback_priv_lib__ void publish_tx_buf_to_action_topic_(int result);
 __callback_priv_lib__ void set_sw_mode_values_from_arrays(JsonDocument& json, const char *key, int start, int end);
@@ -38,7 +51,7 @@ char tx_buf[4096] = { 0 };
 
 extern "C" void mqtt_callback(const char *topic, char *data){
 #define __topic_is__(topic_id) \
-    (!strncmp(topic, all_topics[topic_id].topic_buf, strlen(all_topics[topic_id].topic_buf)))
+    (!strncmp(topic, all_topics[topic_id + MQTT_NUM_OF_PUB_TOPICS].topic_buf, strlen(all_topics[topic_id].topic_buf)))
 
     printf("[MQTT::CB]> Topic: %s | Payload: %s\n\n\n", topic, data);
 
@@ -51,6 +64,40 @@ extern "C" void mqtt_callback(const char *topic, char *data){
         log_req_topic_(data);
         return;
     }
+
+#if FIRMWARE_RUN == FAC_FW
+
+    if(__topic_is__(MQTT_CONFIG_PUMPS_TM_TOPIC)){
+        config_pumps_tm_topic(data);
+        return;
+    }
+
+    if(__topic_is__(MQTT_CONFIG_CURRENT_TOPIC)){
+        config_current_topic(data);
+        return;
+    }
+
+    if(__topic_is__(MQTT_CONFIG_CONFIRM_TOPIC)){
+        config_confirm_topic(data);
+        return;
+    }
+
+    if(__topic_is__(MQTT_BROKER_RES_CA_TOPIC)){
+        broker_recv_doc(data, 0);
+        return;
+    }
+
+    if(__topic_is__(MQTT_BROKER_RES_CERTIFICATE_TOPIC)){
+        broker_recv_doc(data, 1);
+        return;
+    }
+
+    if(__topic_is__(MQTT_BROKER_RES_KEY_TOPIC)){
+        broker_recv_doc(data, 2);
+        return;
+    }
+
+#endif
 
     if(__topic_is__(MQTT_SET_SOFTWARE_MODE)){
         set_software_mode(data);
@@ -72,7 +119,6 @@ __callback_priv_lib__ void action_req_topic_(char *data){
     JsonVariant machine_item = json["machine"];
 
     if(machine_item.isNull() || !machine_item.is<const char*>()){
-        json.clear();
         publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
         return;
     }
@@ -81,7 +127,6 @@ __callback_priv_lib__ void action_req_topic_(char *data){
     cb_machine_select_t_ machine_select = machine_is_valid_(machine_str);
 
     if(machine_select == CB_SEL_NOTHING){
-        json.clear();
         publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
         return;
     }
@@ -89,13 +134,11 @@ __callback_priv_lib__ void action_req_topic_(char *data){
     machine_t *machine = machine_select == CB_SEL_WASHING ? &washing : &dryer;
 
     if(!machine->history.state == MACHINE_BUSY){
-        json.clear();
         publish_tx_buf_to_action_topic_((int)MACHINE_IS_BUSY);
         return;
     }
 
     if(machine_get_request_from_history(machine->select)){
-        json.clear();
         publish_tx_buf_to_action_topic_((int)MACHINE_ALREADY_REQUESTED);
         return;
     }
@@ -103,14 +146,227 @@ __callback_priv_lib__ void action_req_topic_(char *data){
     JsonVariant coins = json["coins"];
 
     if(coins.isNull() || !coins.is<int>()){
-        json.clear();
         publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
         return;
     }
 }
 
 __callback_priv_lib__ void log_req_topic_(const char *data){
-    clear_tx_buf();
+    
+}
+
+__callback_priv_lib__ void config_pumps_tm_topic(const char *data){
+    printf("from: %s\n\n", all_topics[MQTT_CONFIG_PUMPS_TM_TOPIC + MQTT_NUM_OF_PUB_TOPICS].topic_buf);
+
+    typedef enum {
+        ERROR_JS = 0,
+        OK_JS    = 1
+    } result_t_;
+
+    JsonDocument json;
+    DeserializationError error = deserializeJson(json, data);
+
+    if(error){
+        printf("--- ret 0\n");
+        mqtt_publish("{'result': 0}", MQTT_CONFIG_PUMPS_TM_RES_TOPIC);
+        return;
+    }
+
+    JsonVariant timers = json["timers"];
+
+    if(!timers.isNull() && timers.is<JsonArray>()){
+        JsonArray arr = timers.as<JsonArray>();
+
+        if(arr.size() == MAX_PUMPS_USED_PER_STAGE){
+            for(int i = 0; i < MAX_PUMPS_USED_PER_STAGE; i++){
+                if(arr[i].is<uint32_t>()){
+                    factory_file.conf.machines.washing.pumps.activation_time[i] = arr[i].as<uint32_t>();
+                    continue;
+                }
+
+                factory_file.conf.machines.washing.pumps.activation_time[i] = 1000;
+            }
+
+#if FIRMWARE_RUN == FAC_FW
+            pumps_configured = true;
+#endif
+            printf("--- ret 1\n");
+            mqtt_publish("{'result': 1}", MQTT_CONFIG_PUMPS_TM_RES_TOPIC);
+            return;
+        }
+    }
+
+    printf("--- ret 2\n");
+    mqtt_publish("{'result': 0}", MQTT_CONFIG_PUMPS_TM_RES_TOPIC);
+}
+
+__callback_priv_lib__ void config_current_topic(const char *data){
+    JsonDocument json;
+    DeserializationError error = deserializeJson(json, data);
+
+    if(error){
+        mqtt_publish("{'result': 0}", MQTT_CONFIG_CURRENT_RES_TOPIC);
+        return;
+    }
+
+    JsonVariant washing = json["washing"];
+
+    if(!washing.isNull() && washing.is<JsonObject>()){
+        if(!washing["operating"].isNull() && washing["operating"].is<int>()){
+            if(!washing["idle"].isNull() && washing["idle"].is<int>()){
+                factory_file.conf.machines.washing.current_conf.operating = washing["operating"].as<int>();
+                factory_file.conf.machines.washing.current_conf.idle = washing["idle"].as<int>();
+#if FIRMWARE_RUN == FAC_FW
+                washing_current_configured = true;
+#endif
+            }
+        }
+    }
+
+    JsonVariant dryer = json["dryer"];
+
+    if(!dryer.isNull() && dryer.is<JsonObject>()){
+        if(!dryer["operating"].isNull() && dryer["operating"].is<int>()){
+            if(!dryer["idle"].isNull() && dryer["idle"].is<int>()){
+                factory_file.conf.machines.dryer.current_conf.operating = dryer["operating"].as<int>();
+                factory_file.conf.machines.dryer.current_conf.idle = dryer["idle"].as<int>();
+#if FIRMWARE_RUN == FAC_FW
+                dryer_current_configured = true;
+#endif
+            }
+        }
+    }
+
+#if FIRMWARE_RUN == FAC_FW
+    if(washing_current_configured || dryer_current_configured){
+        mqtt_publish("{'result': 1}", MQTT_CONFIG_CURRENT_RES_TOPIC);
+    }
+
+    else {
+        mqtt_publish("{'result': 0}", MQTT_CONFIG_CURRENT_RES_TOPIC);
+    }
+#endif
+}
+
+__callback_priv_lib__ void config_pulse_topic(const char *data){
+    typedef enum {
+        ERROR_JS = 0,
+        OK_JS    = 1
+    } result_t_;
+
+    JsonDocument json;
+    DeserializationError error = deserializeJson(json, data);
+
+    if(error){
+        // mqtt_publish("{'result': 0}", MQTT_CONF);
+        return;
+    }
+
+    JsonVariant timers = json["timers"];
+
+    if(!timers.isNull() && timers.is<JsonArray>()){
+        JsonArray arr = timers.as<JsonArray>();
+
+        if(arr == MAX_PUMPS_USED_PER_STAGE){
+            for(int i = 0; i < MAX_PUMPS_USED_PER_STAGE; i++){
+                if(arr[i].is<uint32_t>()){
+                    factory_file.conf.machines.washing.pumps.activation_time[i] = arr[i].as<uint32_t>();
+                    continue;
+                }
+
+                factory_file.conf.machines.washing.pumps.activation_time[i] = 1000;
+            }
+
+#if FIRMWARE_RUN == FAC_FW
+            pumps_configured = true;
+#endif
+            mqtt_publish("{'result': 1}", MQTT_CONFIG_PUMPS_TM_RES_TOPIC);
+            return;
+        }
+    }
+
+    mqtt_publish("{'result': 0}", MQTT_CONFIG_PUMPS_TM_RES_TOPIC);
+}
+
+__callback_priv_lib__ void config_confirm_topic(const char *data){
+    if(
+        pumps_configured && dryer_current_configured &&
+        washing_current_configured && dryer_insert_coin_configured &&
+        washing_insert_coin_configured
+    ){
+        factory_file.stage = FACTORY_STAGE_2;
+
+        if(!factory_file_save()){
+            factory_file.stage = FACTORY_STAGE_1;
+            mqtt_publish("{'result': 0}", MQTT_CONFIG_CONFIRM_RES_TOPIC);
+            return;
+        }
+
+        mqtt_publish("{'result': 1}", MQTT_CONFIG_CONFIRM_RES_TOPIC);
+        __delay__(200);
+
+        ESP.restart();
+    }
+}
+
+__callback_priv_lib__ void broker_recv_doc(const char *data, int doc){
+    printf("broker\n\n");
+    static const char *docs[] = { "ca.pem", "certificate.pem", "private.key" };
+    bool *flags[] = { &ca_recv, &cert_recv, &key_recv };
+    bool *flag = flags[doc];
+
+    JsonDocument json;
+    DeserializationError error = deserializeJson(json, data);
+
+    if(error){
+        printf("ret 0\n");
+        return;
+    }
+
+    JsonVariant result = json["result"];
+
+    if(result.isNull() || !result.is<int>() || !result.as<int>()){
+        printf("ret 1\n");
+        return;
+    }
+
+    const char *file_data = json["document"];
+
+    if(!file_data){
+        printf("ret 2\n");
+        return;
+    }
+
+    char path[64];
+    snprintf(path, sizeof(path), "/lfs/broker/%s", docs[doc]);
+
+    FILE *file = fopen(path, "wb");
+
+    if(!file){
+        if(mkdir("/lfs/broker", 0777) != 0){
+            printf("ret 3\n");
+            return;
+        }
+
+        file = fopen(path, "wb");
+
+        if(!file){
+            printf("ret 4\n");
+            return;
+        }
+    }
+
+    size_t len = strlen(file_data);
+
+    if(fwrite(file_data, 1, len, file) != len){
+        fclose(file);
+        printf("ret 5\n");
+        return;
+    }
+
+    printf("ret 6\n");
+    *flag = true;
+    fclose(file);
 }
 
 __callback_priv_lib__ void set_software_mode(const char *data){
@@ -179,6 +435,12 @@ __callback_priv_lib__ void publish_tx_buf_to_action_topic_(int result){
     memset(tx_buf, 0, sizeof(tx_buf));
     sprintf(tx_buf, "{'result': %d}", result);
     mqtt_publish(tx_buf, MQTT_ACTION_RES_TOPIC);
+}
+
+__callback_priv_lib__ void publish_tx_buf_to_cfpt_topic(int result){
+    memset(tx_buf, 0, sizeof(tx_buf));
+    sprintf(tx_buf, "{'result': %d}", result);
+    mqtt_publish(tx_buf, MQTT_CONFIG_PUMPS_TM_RES_TOPIC);
 }
 
 __callback_priv_lib__ cb_machine_select_t_ machine_is_valid_(const char *mchstr){

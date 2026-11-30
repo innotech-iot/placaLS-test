@@ -111,7 +111,6 @@ machine_err_t machine_set_stage_pumps(
 
 machine_err_t machine_set_pump_used(machine_t *machine, machine_stage_num_t stage_num, uint8_t pump){
     __machine_lock__();
-    pump = pump - MACHINE_PUMP_1;
     machine->history.stage[stage_num].st_pumps.u[pump] = 1;
 
     machine_err_t err = save_history_history__bin_(&machine->history, machine->select);

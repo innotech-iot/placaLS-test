@@ -1,6 +1,8 @@
 #ifndef __libwifi_wifi_hpp__
 #define __libwifi_wifi_hpp__
 
+#define MAX_WIFI_NETWORKS 4
+
 #define WIFI_NET_1 0
 #define WIFI_NET_2 1
 #define WIFI_NET_3 2
@@ -14,5 +16,6 @@
 #define GET_IF_NET_X_IS_USED(X, N) ((X) & (1 << (N)))
 
 void wifi_init();
+const char* wifi_generate_device_id();
 
 #endif // __libwifi_wifi_hpp__

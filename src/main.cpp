@@ -1,12 +1,13 @@
-#include <Arduino.h>
-#include <Wire.h>
-#include <WiFi.h>
+#include "fw_run.h"
+
+#if FIRMWARE_RUN == PROD_FW
+#include "prod_setup.hpp"
+#else
+#include "fac_setup.hpp"
+#endif
 
 #include "IOs.h"
 #include "LittleFS.h"
-#include "wifi.hpp"
-#include "factory_conf.h"
-#include "macros/macros.h"
 
 void invalid_state_mode();
 
@@ -19,27 +20,28 @@ void setup(){
         invalid_state_mode();
     }
 
-    __rstmem__(&factory_file, sizeof(factory_file));
-    factory_file.conf.broker.has_tls = false;
-    factory_file.conf.broker.port = 1883;
-    __atrstr__(factory_file.conf.broker.hostname, =, "192.168.0.9");
-
-    factory_file.conf.wifi.net_useds = USE_NET_1;
-    __atrstr__(factory_file.conf.wifi.network_1.ssid, =, "EtaDaSa_2.4");
-    __atrstr__(factory_file.conf.wifi.network_1.pswd, =, "etasamdani");
-
-    wifi_init();
+#if FIRMWARE_RUN == PROD_FW
+    prod_setup();
+#else
+    fac_setup();
+#endif
 }
 
 void loop(){
-    __delay__(100);
+#if FIRMWARE_RUN == FAC_FW
+    fac_loop();
+#else
+    vTaskDelete(NULL);
+#endif
 }
 
 void invalid_state_mode(){
     __loop__ {
+        printf("invalid state mode...\n");
         OUT_activate(LED_ENERGY);
         __delay__(3000);
         OUT_deactivate(LED_ENERGY);
+        printf("invalid state mode...\n");
         __delay__(3000);
     }
 }
@@ -53,5 +55,24 @@ void invalid_state_mode(){
     0x0000 .pio/build/esp32-s3-devkitc-1/bootloader.bin \
     0x8000 .pio/build/esp32-s3-devkitc-1/partitions.bin \
     0x80000 .pio/build/esp32-s3-devkitc-1/firmware.bin
+
+
+curl -X POST http://192.168.4.1/conf/wifi/networks \
+  -H "Content-Type: application/json" \
+  -d '{"net":1,"ssid":"EtaDaSa_2.4","pswd":"etasamdani"}'
+
+curl -X POST http://192.168.4.1/conf/broker \
+  -H "Content-Type: application/json" \
+  -d '{"host":"192.168.0.9","port":1883,"tls":0}'
+
+
+curl -X POST http://192.168.4.1/conf/wifi/confirm
+
+laundryctrl-14C19F4429B4/config/pumps/timers
+subscribe in topic: laundryctrl-14C19F4429B4/config/current
+subscribe in topic: laundryctrl-14C19F4429B4/config/confirm
+subscribe in topic: laundryctrl-14C19F4429B4/broker/res/ca
+subscribe in topic: laundryctrl-14C19F4429B4/broker/res/certificate
+subscribe in topic: laundryctrl-14C19F4429B4/broker/res/key
 
 */

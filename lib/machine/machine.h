@@ -116,6 +116,10 @@ typedef struct {
     machine_bool_t    software_mode;
 } machine_t;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 machine_err_t machine_setup(machine_t *machine, machine_select_t select);
 machine_err_t machine_set_state(machine_t *machine, machine_st_t state);
 machine_err_t machine_set_stage(machine_t *machine, machine_stage_num_t stage_num);
@@ -135,6 +139,12 @@ machine_history_t machine_history(machine_t *machine);
 
 bool machine_is_locked(machine_t *machine);
 bool machine_is_free(machine_t *machine);
+
+void machines_run();
+
+#ifdef __cplusplus
+}
+#endif
 
 extern machine_t washing;
 extern machine_t dryer;

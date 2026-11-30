@@ -78,7 +78,7 @@ static bool connect_best_registered_network(factory_conf_t *conf){
     return true;
 }
 
-static const char *generate_device_id(){
+const char* wifi_generate_device_id(){
     static char device_id[64];
 
     uint8_t mac[6];
@@ -87,7 +87,7 @@ static const char *generate_device_id(){
     snprintf(
         device_id,
         sizeof(device_id),
-        "laundry-%02X%02X%02X%02X%02X%02X",
+        "laundryctrl-%02X%02X%02X%02X%02X%02X",
         mac[0], mac[1], mac[2],
         mac[3], mac[4], mac[5]
     );
@@ -107,7 +107,7 @@ static void connect_to_broker(factory_conf_t *conf){
     );
 
     conn.uri = uri;
-    conn.client_id = generate_device_id();
+    conn.client_id = wifi_generate_device_id();
     
     if(conf->broker.has_tls){
         conn.ca_path   = "/lfs/broker/ca.pem";

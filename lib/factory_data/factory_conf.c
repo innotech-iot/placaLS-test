@@ -10,7 +10,7 @@
 
 factory_file_t factory_file = { 0 };
 
-static bool factory_file_save(void){
+bool factory_file_save(void){
     FILE *file;
 
     if(mkdir(FACTORY_CONF_DIR, 0777) != 0 && errno != EEXIST){
@@ -32,30 +32,36 @@ static bool factory_file_save(void){
     return written == 1;
 }
 
+bool factory_file_format(void){
+    memset(&factory_file, 0, sizeof(factory_file));
+    factory_file.stage = FACTORY_STAGE_0;
 
-static bool factory_file_load(void){
+    return factory_file_save();
+}
+
+bool factory_file_load(void){
     FILE *file;
     factory_file_t loaded;
 
     file = fopen(FACTORY_CONF_PATH, "rb");
 
     if(file == NULL){
-        return false;
+        return factory_file_format();
     }
 
     size_t read = fread(&loaded, sizeof(loaded), 1, file);
     fclose(file);
 
     if(read != 1){
-        return false;
+        return factory_file_format();
     }
 
     if(loaded.magic != FACTORY_CONF_MAGIC){
-        return false;
+        return factory_file_format();
     }
 
     if(loaded.version != FACTORY_CONF_VERSION){
-        return false;
+        return factory_file_format();
     }
 
     memcpy(&factory_file, &loaded, sizeof(factory_file));

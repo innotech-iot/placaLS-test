@@ -37,32 +37,69 @@ esp_mqtt_client_handle_t mqtt = NULL;
 char topic_buf[128] = __empty_mem__;
 char data_buf[MQTT_BUFFER_SIZE + 1] = __empty_mem__;
 
-char topic_action_req[TOPIC_NAME_LEN("action/req")]    = __empty_mem__;
-char topic_action_res[TOPIC_NAME_LEN("action/res")]    = __empty_mem__;
-char topic_log_req[TOPIC_NAME_LEN("log/req")]          = __empty_mem__;
-char topic_log_res[TOPIC_NAME_LEN("log/res")]          = __empty_mem__;
-char topic_status[TOPIC_NAME_LEN("status")]            = __empty_mem__;
-char topic_wash_clean[TOPIC_NAME_LEN("washing/clean")] = __empty_mem__;
-char topic_debug[TOPIC_NAME_LEN("debug")]              = __empty_mem__;
-char topic_lwt[TOPIC_NAME_LEN("lwt")]                  = __empty_mem__;
-char topic_set_sw_mode[TOPIC_NAME_LEN("set/software")] = __empty_mem__;
+/** ---------------------------------- Publish topics ---------------------------------- */
+char topic_action_res[TOPIC_NAME_LEN("action/res")]                          = __empty_mem__;
+char topic_log_res[TOPIC_NAME_LEN("log/res")]                                = __empty_mem__;
+char topic_status[TOPIC_NAME_LEN("status")]                                  = __empty_mem__;
+char topic_lwt[TOPIC_NAME_LEN("lwt")]                                        = __empty_mem__;
+char topic_config_pumps_tm_res[TOPIC_NAME_LEN("config/pumps/timers/result")] = __empty_mem__;
+char topic_config_current_res[TOPIC_NAME_LEN("config/current/result")]       = __empty_mem__;
+char topic_config_confirm_res[TOPIC_NAME_LEN("config/confirm/result")]       = __empty_mem__;
+char topic_broker_req_ca[TOPIC_NAME_LEN("broker/req/ca")]                    = __empty_mem__;
+char topic_broker_req_cert[TOPIC_NAME_LEN("broker/req/certificate")]         = __empty_mem__;
+char topic_broker_req_key[TOPIC_NAME_LEN("broker/req/key")]                  = __empty_mem__;
+char topic_broker_register_res[TOPIC_NAME_LEN("broker/register/result")]     = __empty_mem__;
+char topic_installation[TOPIC_NAME_LEN("installation/status")]               = __empty_mem__;
+
+/** ---------------------------------- Subscribe topics ---------------------------------- */
+char topic_action_req[TOPIC_NAME_LEN("action/req")]                  = __empty_mem__;
+char topic_log_req[TOPIC_NAME_LEN("log/req")]                        = __empty_mem__;
+char topic_wash_clean[TOPIC_NAME_LEN("washing/clean")]               = __empty_mem__;
+char topic_debug[TOPIC_NAME_LEN("debug")]                            = __empty_mem__;
+char topic_set_sw_mode[TOPIC_NAME_LEN("set/software")]               = __empty_mem__;
+char topic_config_pumps_tm[TOPIC_NAME_LEN("config/pumps/timers")]    = __empty_mem__;
+char topic_config_current[TOPIC_NAME_LEN("config/current")]          = __empty_mem__;
+char topic_config_confirm[TOPIC_NAME_LEN("config/confirm")]          = __empty_mem__;
+char topic_broker_res_ca[TOPIC_NAME_LEN("broker/res/ca")]            = __empty_mem__;
+char topic_broker_res_cert[TOPIC_NAME_LEN("broker/res/certificate")] = __empty_mem__;
+char topic_broker_res_key[TOPIC_NAME_LEN("broker/res/key")]          = __empty_mem__;
 
 const topic_t all_topics[MQTT_NUM_OF_TOPICS] = {
-    { .topic_buf = topic_action_req,  .topic_name = "action/req"    },
-    { .topic_buf = topic_action_res,  .topic_name = "action/res"    },
-    { .topic_buf = topic_log_req,     .topic_name = "log/req"       },
-    { .topic_buf = topic_log_res,     .topic_name = "log/res"       },
-    { .topic_buf = topic_status,      .topic_name = "status"        },
-    { .topic_buf = topic_wash_clean,  .topic_name = "washing/clean" },
-    { .topic_buf = topic_debug,       .topic_name = "debug"         },
-    { .topic_buf = topic_lwt,         .topic_name = "lwt"           },
-    { .topic_buf = topic_set_sw_mode, .topic_name = "set/software"  }
+/** ---------------------------------- Publish topics ---------------------------------- */
+    { .topic_buf = topic_action_res,          .topic_name = "action/res"                 },
+    { .topic_buf = topic_log_res,             .topic_name = "log/res"                    },
+    { .topic_buf = topic_status,              .topic_name = "status"                     },
+    { .topic_buf = topic_lwt,                 .topic_name = "lwt"                        },
+    { .topic_buf = topic_config_pumps_tm_res, .topic_name = "config/pumps/timers/result" },
+    { .topic_buf = topic_config_current_res,  .topic_name = "config/current/result"      },
+    { .topic_buf = topic_config_confirm_res,  .topic_name = "config/confirm/result"      },
+    { .topic_buf = topic_broker_req_ca,       .topic_name = "broker/req/ca"              },
+    { .topic_buf = topic_broker_req_cert,     .topic_name = "broker/req/certificate"     },
+    { .topic_buf = topic_broker_req_key,      .topic_name = "broker/req/key"             },
+    { .topic_buf = topic_broker_register_res, .topic_name = "broker/register/result"     },
+    { .topic_buf = topic_installation,        .topic_name = "installation/status"        },
+
+/** ---------------------------------- Subscribe topics ---------------------------------- */
+    { .topic_buf = topic_action_req,      .topic_name = "action/req"             },
+    { .topic_buf = topic_log_req,         .topic_name = "log/req"                },
+    { .topic_buf = topic_wash_clean,      .topic_name = "washing/clean"          },
+    { .topic_buf = topic_debug,           .topic_name = "debug"                  },
+    { .topic_buf = topic_set_sw_mode,     .topic_name = "set/software"           },
+    { .topic_buf = topic_config_pumps_tm, .topic_name = "config/pumps/timers"    },
+    { .topic_buf = topic_config_current,  .topic_name = "config/current"         },
+    { .topic_buf = topic_config_confirm,  .topic_name = "config/confirm"         },
+    { .topic_buf = topic_broker_res_ca,   .topic_name = "broker/res/ca"          },
+    { .topic_buf = topic_broker_res_cert, .topic_name = "broker/res/certificate" },
+    { .topic_buf = topic_broker_res_key,  .topic_name = "broker/res/key"         },
 };
 
 char *sub_topics[] = { 
-    topic_action_req, topic_log_req,
-    topic_wash_clean, topic_debug,
-    topic_set_sw_mode
+    topic_action_req,     topic_log_req,
+    topic_wash_clean,     topic_debug,
+    topic_set_sw_mode,    topic_config_pumps_tm,
+    topic_config_current, topic_config_confirm,
+    topic_broker_res_ca,  topic_broker_res_cert,
+    topic_broker_res_key
 };
 
 uint8_t connected = 0;
@@ -198,19 +235,27 @@ esp_err_t mqtt_connection(mqtt_conn_t *conn){
     return err;
 }
 
-int mqtt_publish(char *data, const mqtt_topics_t topic){
+char buffer_copy[4096] = { 0 };
+
+int mqtt_publish(char *data, const mqtt_publish_topics_t topic){
+    if(!connected){
+        return -1;
+    }
+
     printf("\n\n\ndata: %s\n\n\n", data);
     printf("topic: %s\n\n\n", all_topics[topic].topic_buf);
 
-    int len = strlen(data);
+    __atrstr__(buffer_copy, =, data);
+
+    int len = strlen(buffer_copy);
 
     for(int i = 0; i < len; i++){
-        if(data[i] == '\''){
-            data[i] = '"';
+        if(buffer_copy[i] == '\''){
+            buffer_copy[i] = '"';
         }
     }
 
-    return esp_mqtt_client_publish(mqtt, all_topics[topic].topic_buf, data, len, 0, 0);
+    return esp_mqtt_client_publish(mqtt, all_topics[topic].topic_buf, buffer_copy, len, 0, 0);
 }
 
 bool mqtt_is_connected(){

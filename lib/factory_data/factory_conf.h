@@ -11,8 +11,10 @@
 
 typedef enum {
     FACTORY_STAGE_0, /** No Wi-Fi/Broker save */
-    FACTORY_STAGE_1, /** Register in Broker stage */
-    FACTORY_STAGE_2  /** Download production firmware */
+    FACTORY_STAGE_1, /** Configure device */
+    FACTORY_STAGE_2, /** Register device in broker */
+    FACTORY_STAGE_3, /** Download production firmware */
+    FACTORY_STAGE_4
 } factory_stage_t;
 
 typedef struct {
@@ -26,6 +28,11 @@ typedef struct {
         uint32_t low;
     } pulse_ms;
 } insert_coin_t;
+
+typedef struct {
+    uint32_t operating;
+    uint32_t idle;
+} current_t;
 
 typedef struct {
     struct {
@@ -49,22 +56,19 @@ typedef struct {
 
     struct {
         struct {
-            int64_t activation_time[MAX_PUMP];
-        } pumps;
+            struct {
+                int64_t activation_time[MAX_PUMP];
+            } pumps;
 
-        struct {
-            uint32_t operating;
-            uint32_t idle;
-        } current;
-
-        struct {
             insert_coin_t insert_coin_conf;
+            current_t current_conf;
         } washing;
 
         struct {
             insert_coin_t insert_coin_conf;
+            current_t current_conf;
         } dryer;
-    } hardware;
+    } machines;
 } factory_conf_t;
 
 typedef struct {
@@ -73,6 +77,17 @@ typedef struct {
     uint32_t        version;
     factory_conf_t  conf;
 } factory_file_t;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+bool factory_file_save(void);
+bool factory_file_load(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 extern factory_file_t factory_file;
 
