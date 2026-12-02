@@ -77,7 +77,6 @@ typedef enum {
 } machine_pumps_num_t;
 
 typedef struct {
-    int64_t             t[MAX_PUMPS_USED_PER_STAGE]; /** Duration for which they will remain activated */
     machine_pumps_num_t p[MAX_PUMPS_USED_PER_STAGE]; /** Used pumps */
     uint8_t             r[MAX_PUMPS_USED_PER_STAGE]; /** Number of repetitions */
     uint8_t             u[MAX_PUMPS_USED_PER_STAGE]; /** Already used pumps */

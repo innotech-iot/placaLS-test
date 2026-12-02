@@ -57,11 +57,9 @@ void IOs_start(){
     }
 
     /** Pulse to disable MCP reset pin */
-    // OUT_activate(MCP_RESET);
-    gpio_set_level(41, 0);
+    OUT_activate(MCP_RESET);
     __delay__(10);
-    // OUT_deactivate(MCP_RESET);
-    gpio_set_level(41, 1);
+    OUT_deactivate(MCP_RESET);
     __delay__(10);
 
     if(!mcp_init(&mcp)){
@@ -112,13 +110,17 @@ void OUT_deactivate(int out_num){
 }
 
 __ios_priv_lib__ void OUT_set_state(int out_num, int state){
-    if(out_num < 0 || out_num > OUTPUTS_PIN_COUNT){
+    if(out_num < 0 || out_num >= OUTPUTS_PIN_COUNT){
         return;
     }
 
     outputs[out_num].state = state;
-    int pin_act = state ? outputs[out_num].act_condition : !outputs[out_num].act_condition;
-    gpio_set_direction(outputs[out_num].gpio, pin_act);
+
+    int level = state
+        ? outputs[out_num].act_condition
+        : !outputs[out_num].act_condition;
+
+    gpio_set_level(outputs[out_num].gpio, level);
 }
 
 __ios_priv_lib__ void check_switch_state_(bool read, int i){

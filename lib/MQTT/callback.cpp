@@ -38,6 +38,7 @@ typedef enum {
 
 __callback_priv_lib__ void action_req_topic_(char *data);
 __callback_priv_lib__ void log_req_topic_(const char *data);
+__callback_priv_lib__ void unlock_topic_(const char *data);
 __callback_priv_lib__ void config_pumps_tm_topic(const char *data);
 __callback_priv_lib__ void config_current_topic(const char *data);
 __callback_priv_lib__ void config_confirm_topic(const char *data);
@@ -62,6 +63,11 @@ extern "C" void mqtt_callback(const char *topic, char *data){
 
     if(__topic_is__(MQTT_LOG_REQ_TOPIC)){
         log_req_topic_(data);
+        return;
+    }
+
+    if(__topic_is__(MQTT_UNLOCK_TOPIC)){
+        unlock_topic_(data);
         return;
     }
 
@@ -104,6 +110,23 @@ extern "C" void mqtt_callback(const char *topic, char *data){
         return;
     }
 
+    if(__topic_is__(MQTT_SET_MACHINE_STATE_TOPIC)){
+        JsonDocument json;
+        DeserializationError error = deserializeJson(json, data);
+
+        if(error){
+            return;
+        }
+
+        if(json["m"].as<int>() == 0){
+            software_in[WASHING_STATE].state = json["s"].as<int>();
+            return;
+        }
+
+        software_in[DRYER_STATE].state = json["s"].as<int>();
+        return;
+    }
+
 #undef __topic_is__
 }
 
@@ -116,6 +139,7 @@ __callback_priv_lib__ void action_req_topic_(char *data){
     } result_t_;
 
     create_json(publish_tx_buf_to_action_topic_((int)ERROR_TO_PARSE_JSON_OBJECT));
+
     JsonVariant machine_item = json["machine"];
 
     if(machine_item.isNull() || !machine_item.is<const char*>()){
@@ -133,7 +157,7 @@ __callback_priv_lib__ void action_req_topic_(char *data){
 
     machine_t *machine = machine_select == CB_SEL_WASHING ? &washing : &dryer;
 
-    if(!machine->history.state == MACHINE_BUSY){
+    if(machine->history.state == MACHINE_BUSY){
         publish_tx_buf_to_action_topic_((int)MACHINE_IS_BUSY);
         return;
     }
@@ -143,16 +167,203 @@ __callback_priv_lib__ void action_req_topic_(char *data){
         return;
     }
 
-    JsonVariant coins = json["coins"];
+    uint8_t coins = 1;
+    JsonVariant coins_item = json["coins"];
 
-    if(coins.isNull() || !coins.is<int>()){
-        publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
-        return;
+    if(machine_select == CB_SEL_DRYER){
+        if(!coins_item.isNull()){
+            if(coins_item.is<int>()){
+                coins = coins_item.as<int>();
+
+                if(coins < 1){
+                    coins = 1;
+                }
+
+                else if(coins > 4){
+                    coins = 4;
+                }
+            }
+        }
     }
+
+    if(machine_select == CB_SEL_WASHING){
+        JsonVariant stages_item = json["stages"];
+
+        if(stages_item.isNull() || !stages_item.is<JsonArray>()){
+            publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
+            return;
+        }
+
+        JsonArray stages = stages_item.as<JsonArray>();
+
+        if(stages.size() != NUM_OF_STAGES){
+            publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
+            return;
+        }
+
+        machine_stage_t req_stages[NUM_OF_STAGES];
+        __rstmem__(req_stages, sizeof(req_stages));
+
+        for(size_t stage_index = 0; stage_index < NUM_OF_STAGES; stage_index++){
+            JsonVariant stage_item = stages[stage_index];
+
+            if(stage_item.isNull() || !stage_item.is<JsonObject>()){
+                publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
+                return;
+            }
+
+            JsonObject stage = stage_item.as<JsonObject>();
+
+            JsonVariant pumps_item = stage["pumps"];
+            JsonVariant timers_item = stage["timers"];
+
+            if(pumps_item.isNull() || timers_item.isNull()){
+                publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
+                return;
+            }
+
+            if(!pumps_item.is<JsonArray>() || !timers_item.is<JsonArray>()){
+                publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
+                return;
+            }
+
+            JsonArray pumps = pumps_item.as<JsonArray>();
+            JsonArray timers = timers_item.as<JsonArray>();
+
+            machine_pumps_num_t pumps_num[MAX_PUMPS_USED_PER_STAGE];
+            uint8_t             num_of_re[MAX_PUMPS_USED_PER_STAGE];
+
+            for(int i = 0; i < MAX_PUMPS_USED_PER_STAGE; i++){
+                pumps_num[i] = MACHINE_PUMP_N;
+                num_of_re[i] = 1;
+            }
+
+            if(pumps.size() < 1 || pumps.size() > 7){
+                publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
+                return;
+            }
+
+            if(timers.size() != pumps.size()){
+                publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
+                return;
+            }
+
+            for(size_t i = 0; i < pumps.size(); i++){
+                JsonVariant pump_item = pumps[i];
+
+                if(pump_item.isNull() || !pump_item.is<int>()){
+                    publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
+                    return;
+                }
+
+                int pump = pump_item.as<int>();
+
+                if(pump < MACHINE_PUMP_1 || pump > MACHINE_PUMP_7){
+                    publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
+                    return;
+                }
+
+                for(size_t j = 0; j < i; j++){
+                    int previous_pump = pumps[j].as<int>();
+
+                    if(pump == previous_pump){
+                        publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
+                        return;
+                    }
+                }
+
+                pumps_num[i] = (machine_pumps_num_t)pump;
+            }
+
+            for(size_t i = 0; i < timers.size(); i++){
+                JsonVariant timer_item = timers[i];
+
+                if(timer_item.isNull() || !timer_item.is<int>()){
+                    publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
+                    return;
+                }
+
+                int timer = timer_item.as<int>();
+                num_of_re[i] = timer;
+            }
+
+            machine_stage_t *stg = &req_stages[stage_index];
+
+            stg->st_pumps.c = pumps.size();
+
+            memset(
+                stg->st_pumps.u,
+                0,
+                sizeof(stg->st_pumps.u)
+            );
+
+            memcpy(
+                stg->st_pumps.p,
+                pumps_num,
+                sizeof(pumps_num)
+            );
+
+            memcpy(
+                stg->st_pumps.r,
+                num_of_re,
+                sizeof(num_of_re)
+            );
+        }
+
+        memcpy(
+            machine->history.stage,
+            req_stages,
+            sizeof(req_stages)
+        );
+    }
+
+    machine_request_t req = {
+        .req = 1,
+        .coins = coins
+    };
+
+    machine_set_request(machine->select, &req);
 }
 
 __callback_priv_lib__ void log_req_topic_(const char *data){
     
+}
+
+__callback_priv_lib__ void unlock_topic_(const char *data){
+    JsonDocument json;
+    DeserializationError error = deserializeJson(json, data);
+
+    if(error){
+        printf("--- ret 0\n");
+        mqtt_publish("{'result': 0}", MQTT_UNLOCK_RES_TOPIC);
+        return;
+    }
+
+    JsonVariant machine_item = json["machine"];
+
+    if(machine_item.isNull() || !machine_item.is<const char*>()){
+        mqtt_publish("{'result': 0}", MQTT_UNLOCK_RES_TOPIC);
+        return;
+    }
+
+    const char *machine_str = machine_item.as<const char*>();
+    cb_machine_select_t_ machine_select = machine_is_valid_(machine_str);
+
+    if(machine_select == CB_SEL_NOTHING){
+        mqtt_publish("{'result': 0}", MQTT_UNLOCK_RES_TOPIC);
+        return;
+    }
+
+    machine_t *machine = machine_select == CB_SEL_WASHING ? &washing : &dryer;
+    digital_inputs_num_t in_num = machine == &washing ? DONGLE_WAS : DONGLE_DRY;
+
+    if(!machine->history.locked || !IN_is_activated(in_num, machine->software_mode)){
+        mqtt_publish("{'result': 0}", MQTT_UNLOCK_RES_TOPIC);
+        return;
+    }
+
+    machine_set_locked(machine, false);
+    mqtt_publish("{'result': 1}", MQTT_UNLOCK_RES_TOPIC);
 }
 
 __callback_priv_lib__ void config_pumps_tm_topic(const char *data){
@@ -216,6 +427,7 @@ __callback_priv_lib__ void config_current_topic(const char *data){
             if(!washing["idle"].isNull() && washing["idle"].is<int>()){
                 factory_file.conf.machines.washing.current_conf.operating = washing["operating"].as<int>();
                 factory_file.conf.machines.washing.current_conf.idle = washing["idle"].as<int>();
+
 #if FIRMWARE_RUN == FAC_FW
                 washing_current_configured = true;
 #endif
@@ -230,6 +442,7 @@ __callback_priv_lib__ void config_current_topic(const char *data){
             if(!dryer["idle"].isNull() && dryer["idle"].is<int>()){
                 factory_file.conf.machines.dryer.current_conf.operating = dryer["operating"].as<int>();
                 factory_file.conf.machines.dryer.current_conf.idle = dryer["idle"].as<int>();
+
 #if FIRMWARE_RUN == FAC_FW
                 dryer_current_configured = true;
 #endif
@@ -249,44 +462,55 @@ __callback_priv_lib__ void config_current_topic(const char *data){
 }
 
 __callback_priv_lib__ void config_pulse_topic(const char *data){
-    typedef enum {
-        ERROR_JS = 0,
-        OK_JS    = 1
-    } result_t_;
-
     JsonDocument json;
     DeserializationError error = deserializeJson(json, data);
 
     if(error){
-        // mqtt_publish("{'result': 0}", MQTT_CONF);
+        mqtt_publish("{'result': 0}", MQTT_CONFIG_PULSE_RES_TOPIC);
         return;
     }
 
-    JsonVariant timers = json["timers"];
+    JsonVariant washing = json["washing"];
 
-    if(!timers.isNull() && timers.is<JsonArray>()){
-        JsonArray arr = timers.as<JsonArray>();
-
-        if(arr == MAX_PUMPS_USED_PER_STAGE){
-            for(int i = 0; i < MAX_PUMPS_USED_PER_STAGE; i++){
-                if(arr[i].is<uint32_t>()){
-                    factory_file.conf.machines.washing.pumps.activation_time[i] = arr[i].as<uint32_t>();
-                    continue;
-                }
-
-                factory_file.conf.machines.washing.pumps.activation_time[i] = 1000;
-            }
+    if(!washing.isNull() && washing.is<uint32_t>()){
+        factory_file.conf.machines.washing.insert_coin_conf.pulse_ms.high =
+            washing.as<uint32_t>();
 
 #if FIRMWARE_RUN == FAC_FW
-            pumps_configured = true;
+        washing_insert_coin_configured = true;
 #endif
-            mqtt_publish("{'result': 1}", MQTT_CONFIG_PUMPS_TM_RES_TOPIC);
-            return;
+    }
+
+    JsonVariant dryer = json["dryer"];
+
+    if(!dryer.isNull() && dryer.is<JsonObject>()){
+        if(!dryer["high"].isNull() && dryer["high"].is<uint32_t>()){
+            if(!dryer["low"].isNull() && dryer["low"].is<uint32_t>()){
+                factory_file.conf.machines.dryer.insert_coin_conf.pulse_ms.high =
+                    dryer["high"].as<uint32_t>();
+
+                factory_file.conf.machines.dryer.insert_coin_conf.pulse_ms.low =
+                    dryer["low"].as<uint32_t>();
+
+#if FIRMWARE_RUN == FAC_FW
+                dryer_insert_coin_configured = true;
+#endif
+            }
         }
     }
 
-    mqtt_publish("{'result': 0}", MQTT_CONFIG_PUMPS_TM_RES_TOPIC);
+#if FIRMWARE_RUN == FAC_FW
+    if(washing_insert_coin_configured || dryer_insert_coin_configured){
+        mqtt_publish("{'result': 1}", MQTT_CONFIG_PULSE_RES_TOPIC);
+    }
+
+    else {
+        mqtt_publish("{'result': 0}", MQTT_CONFIG_PULSE_RES_TOPIC);
+    }
+#endif
 }
+
+#if FIRMWARE_RUN == FAC_FW
 
 __callback_priv_lib__ void config_confirm_topic(const char *data){
     if(
@@ -368,6 +592,8 @@ __callback_priv_lib__ void broker_recv_doc(const char *data, int doc){
     *flag = true;
     fclose(file);
 }
+
+#endif
 
 __callback_priv_lib__ void set_software_mode(const char *data){
     create_json(((void)0));
@@ -462,5 +688,12 @@ __callback_priv_lib__ cb_machine_select_t_ machine_is_valid_(const char *mchstr)
 
     return CB_SEL_NOTHING;
 }
+
+/*
+
+mosquitto_pub -h localhost -p 1883 -t 'laundryctrl-14C19F4429B4/set/software' -m '{"machine":"dryer","software-mode":1,"stages":[1,0,1,0],"dongles":[1,0]}'
+mosquitto_pub -h localhost -p 1883 -t 'laundryctrl-14C19F4429B4/set/machine/state' -m '{"m": 0, "s": 1}'
+
+*/
 
 #undef clear_tx_buf

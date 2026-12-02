@@ -53,14 +53,89 @@ void machines_run(){
     xTaskCreate(machine_run_task, "dry-task", 4096, &dryer, 1, NULL);
 }
 
+static void machine_print(const machine_t *machine){
+    if(!machine){
+        printf("machine: NULL\n");
+        return;
+    }
+
+    printf("\n\n\n\n========== MACHINE ==========\n");
+
+    printf("select:        %d\n", machine->select);
+    printf("err:           %d\n", machine->err);
+    printf("semph:         %p\n", (void *)machine->semph);
+    printf("boot_verify:   %d\n", machine->boot_verify);
+    printf("software_mode: %d\n", machine->software_mode);
+
+    printf("\n---------- HISTORY ----------\n");
+
+    printf("state:         %d\n", machine->history.state);
+    printf("stage_num:     %d\n", machine->history.stage_num);
+    printf("locked:        %d\n", machine->history.locked);
+    printf("start_oper_tm: %lld\n", (long long)machine->history.start_oper_tm);
+
+    printf("\nrequest:\n");
+    printf("  req:         %d\n", machine->history.request.req);
+    printf("  coins:       %u\n", machine->history.request.coins);
+
+    printf("\nstages:\n");
+
+    for(int stage = 0; stage < NUM_OF_STAGES; stage++){
+        const machine_pumps_t *pumps =
+            &machine->history.stage[stage].st_pumps;
+
+        printf("  stage[%d]:\n", stage + 1);
+        printf("    counter:   %u\n", pumps->c);
+
+        printf("    pumps:     [");
+        for(int i = 0; i < MAX_PUMPS_USED_PER_STAGE; i++){
+            printf("%d", pumps->p[i]);
+
+            if(i < MAX_PUMPS_USED_PER_STAGE - 1){
+                printf(", ");
+            }
+        }
+        printf("]\n");
+
+        printf("    repetitions: [");
+        for(int i = 0; i < MAX_PUMPS_USED_PER_STAGE; i++){
+            printf("%u", pumps->r[i]);
+
+            if(i < MAX_PUMPS_USED_PER_STAGE - 1){
+                printf(", ");
+            }
+        }
+        printf("]\n");
+
+        printf("    used:      [");
+        for(int i = 0; i < MAX_PUMPS_USED_PER_STAGE; i++){
+            printf("%u", pumps->u[i]);
+
+            if(i < MAX_PUMPS_USED_PER_STAGE - 1){
+                printf(", ");
+            }
+        }
+        printf("]\n");
+    }
+
+    printf("=============================\n\n\n\n\n");
+}
+
 __machine_priv_lib__ void machine_run_task(void *params){
     machine_t *machine = (machine_t*)params;
 
     bool already_err = machine->history.state == MACHINE_ERROR;
     machine_controller_t machine_ctrl_fn = __machine_is_washing__() ? washing_controller : dryer_controller;
 
+    int64_t time_to_print_machine_status = 0;
+
     __loop__ {
-        __delay__(10);
+        __delay__(3000);
+
+        if(get_tm_ms() - time_to_print_machine_status >= 5000){
+            // machine_print(machine);
+            time_to_print_machine_status = get_tm_ms();
+        }
 
         /** If the machine's dongle is not detected, mark the machine as tampered with */
         __machine_violation_guard__(machine);
@@ -163,7 +238,8 @@ __machine_priv_lib__ void activate_stage_pumps(machine_stage_num_t stage_num){
          * LOW = pump ON
          */
         mcp_write(&mcp, gpio, false);
-        int64_t duration = (int64_t)pumps->t[i] * pumps->r[i];
+        int64_t timer = factory_file.conf.machines.washing.pumps.activation_time[i];
+        int64_t duration = timer * pumps->r[i];
 
         if(duration <= 0){
             duration = 1000;
@@ -243,10 +319,15 @@ __machine_priv_lib__ bool wait_machine_busy_signal(machine_t *machine){
 
 __machine_priv_lib__ void machine_request_guard(machine_t *machine){
     if(!machine->history.request.req){
+        // printf("no request\n");
         return;
     }
 
+    machine_request_t rst_req = { 0 };
+
     if(machine->history.state != MACHINE_FREE){
+        machine_set_request(machine->select, &rst_req);
+        printf("==========machine no free\n");
         char tx_buf[] = "{'result': -3}";
         mqtt_publish(tx_buf, MQTT_ACTION_RES_TOPIC);
         return;
@@ -255,19 +336,21 @@ __machine_priv_lib__ void machine_request_guard(machine_t *machine){
     insert_coins(machine);
 
     if(wait_machine_busy_signal(machine)){
+        printf("==================sucesso\n\n");
         machine->history.stage_num = MACHINE_STAGE_I;
+        __rstmem__(&machine->history.request, sizeof(machine->history.request));
 
         char tx_buf[] = "{'result': 0}";
         mqtt_publish(tx_buf, MQTT_ACTION_RES_TOPIC);
+        machine_set_state(machine, MACHINE_BUSY);
 
         __delay__(200);
         mqtt_monitor_request_status_update();
-        machine_set_state(machine, MACHINE_BUSY);
-
         return;
     }
 
     reset_machine_history(machine);
+    printf("==============machine not response\n\n");
 
     char tx_buf[] = "{'result': -5}";
     mqtt_publish(tx_buf, MQTT_ACTION_RES_TOPIC);
@@ -277,12 +360,16 @@ __machine_priv_lib__ void washing_controller(){
     static machine_stage_num_t last_stage;
     static bool initialized = false;
 
+    // printf("\n\nrunning washing_controller\n\n");
+
     if(!initialized){
+        printf("\n\n!initialized\n\n");
         last_stage = washing.history.stage_num;
         initialized = true;
     }
 
     if(washing.history.state != MACHINE_BUSY){
+        // printf("\n\n!MACHINE_BUSY\n\n");
         deactivate_pumps();
         return;
     }
@@ -294,9 +381,19 @@ __machine_priv_lib__ void washing_controller(){
             (digital_inputs_num_t)i,
             washing.software_mode
         );
+
+        if(stages[i]){
+            printf("\n\nstages[i] is 1\n\n");
+        }
+
+        else {
+            printf("\n\nstages[i] is 0\n\n");
+        }
     }
 
     uint8_t number_of_stages_on = num_of_activates_stages(stages);
+
+    printf("\n\nnumber_of_stages_on: %d\n\n", number_of_stages_on);
 
     if(number_of_stages_on > 1){
         deactivate_pumps();
@@ -304,12 +401,15 @@ __machine_priv_lib__ void washing_controller(){
     }
 
     machine_stage_num_t curr_stage = (machine_stage_num_t)get_stage_activated(stages);
+    printf("\n\ncurr_stage: %d\n\n", curr_stage);
 
     if(curr_stage == last_stage){
+        printf("\n\ncurr_stage == last_stage\n\n");
         activate_stage_pumps(curr_stage);
     }
 
     else {
+        printf("\n\ncurr_stage != last_stage\n\n");
         machine_set_stage(&washing, curr_stage);
         activate_stage_pumps(curr_stage);
         last_stage = curr_stage;
@@ -318,6 +418,7 @@ __machine_priv_lib__ void washing_controller(){
     }
 
     if(curr_stage == MACHINE_STAGE_4){
+        printf("\n\ncurr_stage == MACHINE_STAGE_4\n\n");
         if(machine_is_free(&washing)){
             reset_machine_history(&washing);
             mqtt_monitor_request_status_update();
@@ -327,11 +428,15 @@ __machine_priv_lib__ void washing_controller(){
 }
 
 __machine_priv_lib__ void dryer_controller(){
+    printf("\n\nrunning dryer_controller\n\n");
+
     if(dryer.history.state != MACHINE_BUSY){
+        printf("\n\ndryer not is busy\n\n");
         return;
     }
 
     if(machine_is_free(&dryer)){
+        printf("\n\ndryer is free. reseting...\n\n");
         reset_machine_history(&dryer);
         mqtt_monitor_request_status_update();
     }

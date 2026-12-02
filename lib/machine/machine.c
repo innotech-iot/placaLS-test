@@ -34,24 +34,25 @@ machine_t dryer = __empty_mem__;
 machine_err_t machine_setup(machine_t *machine, machine_select_t select){
     memset(machine, 0, sizeof(*machine));
     machine->select = select;
-    machine_err_t err = load_history_metadata__bin_(select);
+    // machine_err_t err = load_history_metadata__bin_(select);
 
-    if(err){
-        machine->history.state = MACHINE_ERROR;
-        machine->err = MACHINE_MEM_ERR;
-        return err;
-    }
+    // if(err){
+    //     machine->history.state = MACHINE_ERROR;
+    //     machine->err = MACHINE_MEM_ERR;
+    //     return err;
+    // }
 
-    err = load_history_history__bin_(machine, select);
+    // err = load_history_history__bin_(machine, select);
 
     machine->software_mode = true;
 
-    machine->history.state = err ? MACHINE_ERROR : machine->history.state;
-    machine->err = err ? MACHINE_MEM_ERR : MACHINE_SYS_OK;
+    // machine->history.state = err ? MACHINE_ERROR : machine->history.state;
+    // machine->err = err ? MACHINE_MEM_ERR : MACHINE_SYS_OK;
+    software_in[machine == &washing ? DONGLE_WAS : DONGLE_DRY].state = 1;
 
     machine->semph = xSemaphoreCreateMutex();
     machine->boot_verify = true;
-    return err;
+    return MACHINE_OK; // err;
 }
 
 machine_err_t machine_set_stage(machine_t *machine, machine_stage_num_t stage_num){
@@ -126,7 +127,7 @@ machine_err_t machine_set_pump_used(machine_t *machine, machine_stage_num_t stag
 }
 
 machine_err_t machine_set_request(machine_select_t select, machine_request_t *request){
-    machine_t *machine = select ? &washing : &dryer;
+    machine_t *machine = select == MACHINE_WASHING ? &washing : &dryer;
     __machine_lock__();
 
     machine->history.request.req = request->req;
@@ -139,7 +140,7 @@ machine_err_t machine_set_request(machine_select_t select, machine_request_t *re
 }
 
 machine_bool_t machine_get_request_from_history(machine_select_t select){
-    machine_t *machine = select ? &washing : &dryer;
+    machine_t *machine = select == MACHINE_WASHING ? &washing : &dryer;
     __machine_lock__();
 
     machine_bool_t req = machine->history.request.req;
@@ -167,7 +168,7 @@ bool machine_is_locked(machine_t *machine){
 
 bool machine_is_free(machine_t *machine){
     __machine_lock__();
-    bool free = IN_is_activated(machine->select == MACHINE_WASHING ? WASHING_STATE : DRYER_STATE, machine->software_mode);
+    bool free = !IN_is_activated(machine->select == MACHINE_WASHING ? WASHING_STATE : DRYER_STATE, machine->software_mode);
     __machine_unlock__();
 
     return free;

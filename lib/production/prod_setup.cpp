@@ -1,21 +1,16 @@
 #include "prod_setup.hpp"
+#include "mqtt_services.h"
+
+void invalid_state_mode();
 
 void prod_setup(){
     __rstmem__(&factory_file, sizeof(factory_file));
-    factory_file.conf.broker.has_tls = false;
-    factory_file.conf.broker.port = 1883;
-    __atrstr__(factory_file.conf.broker.hostname, =, "192.168.0.9");
 
-    factory_file.conf.wifi.net_useds = USE_NET_1;
-    __atrstr__(factory_file.conf.wifi.network_1.ssid, =, "EtaDaSa_2.4");
-    __atrstr__(factory_file.conf.wifi.network_1.pswd, =, "etasamdani");
+    if(!factory_file_load()){
+        invalid_state_mode();
+    }
 
-    factory_file.conf.machines.dryer.insert_coin_conf.pulse_ms.high = 2000;
-    factory_file.conf.machines.dryer.insert_coin_conf.pulse_ms.low = 2000;
-
-    factory_file.conf.machines.washing.insert_coin_conf.pulse_ms.high = 2000;
-    factory_file.conf.machines.washing.insert_coin_conf.pulse_ms.low = 2000;
-
+    mqtt_services_init();
     machines_run();
     wifi_init();
 }

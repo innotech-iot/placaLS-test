@@ -37,11 +37,9 @@ void loop(){
 
 void invalid_state_mode(){
     __loop__ {
-        printf("invalid state mode...\n");
         OUT_activate(LED_ENERGY);
         __delay__(3000);
         OUT_deactivate(LED_ENERGY);
-        printf("invalid state mode...\n");
         __delay__(3000);
     }
 }

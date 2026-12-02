@@ -218,7 +218,6 @@ mqtt_services_priv_lib__ bool monitor_publish_report(){
 
 mqtt_services_priv_lib__ void monitor_task(void *params){
     __loop__ {
-        printf("monitor_task\n\n");
         __delay__(100);
 
         if(!monitor_get_report_request() || !mqtt_is_connected()){

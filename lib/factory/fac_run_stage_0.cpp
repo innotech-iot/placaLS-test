@@ -5,6 +5,7 @@
 #include <Arduino.h>
 #include <WebServer.h>
 #include <ArduinoJson.h>
+#include <ESPmDNS.h>
 
 void http_server_init();
 void http_server_loop();
@@ -21,7 +22,15 @@ void fac_run_stage_0_setup(){
     IPAddress subnet(255, 255, 255, 0);
 
     WiFi.softAPConfig(ip, gateway, subnet);
-    WiFi.softAP(wifi_generate_device_id(), "laundry-1234567");
+    WiFi.softAP("laundryctrl-14C19F4429B4" /* wifi_generate_device_id() */);
+
+    if(MDNS.begin("laundryctrl-14C19F4429B4")){
+        printf("mDNS started: http://laundryctrl-14C19F4429B4.local\n");
+    }
+
+    else {
+        printf("mDNS failed\n");
+    }
 
     printf("AP IP: %s\n\n", WiFi.softAPIP().toString().c_str());
     http_server_init();
