@@ -65,6 +65,7 @@ static bool connect_best_registered_network(factory_conf_t *conf){
     wifi_data_t *selected = networks[best_network];
 
     WiFi.disconnect(false);
+    printf("trying to connect on Wi-Fi...\n");
     delay(100);
 
     WiFi.begin(

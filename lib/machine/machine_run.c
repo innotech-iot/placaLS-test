@@ -49,8 +49,8 @@ void machines_run(){
     washing_setup();
     dryer_setup();
 
-    xTaskCreate(machine_run_task, "was-task", 4096, &washing, 1, NULL);
-    xTaskCreate(machine_run_task, "dry-task", 4096, &dryer, 1, NULL);
+    // xTaskCreate(machine_run_task, "was-task", 4096, &washing, 1, NULL);
+    // xTaskCreate(machine_run_task, "dry-task", 4096, &dryer, 1, NULL);
 }
 
 static void machine_print(const machine_t *machine){

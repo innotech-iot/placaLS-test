@@ -34,25 +34,25 @@ machine_t dryer = __empty_mem__;
 machine_err_t machine_setup(machine_t *machine, machine_select_t select){
     memset(machine, 0, sizeof(*machine));
     machine->select = select;
-    // machine_err_t err = load_history_metadata__bin_(select);
+    machine_err_t err = load_history_metadata__bin_(select);
 
-    // if(err){
-    //     machine->history.state = MACHINE_ERROR;
-    //     machine->err = MACHINE_MEM_ERR;
-    //     return err;
-    // }
+    if(err){
+        machine->history.state = MACHINE_ERROR;
+        machine->err = MACHINE_MEM_ERR;
+        return err;
+    }
 
-    // err = load_history_history__bin_(machine, select);
+    err = load_history_history__bin_(machine, select);
 
     machine->software_mode = true;
 
-    // machine->history.state = err ? MACHINE_ERROR : machine->history.state;
-    // machine->err = err ? MACHINE_MEM_ERR : MACHINE_SYS_OK;
+    machine->history.state = err ? MACHINE_ERROR : machine->history.state;
+    machine->err = err ? MACHINE_MEM_ERR : MACHINE_SYS_OK;
     software_in[machine == &washing ? DONGLE_WAS : DONGLE_DRY].state = 1;
 
     machine->semph = xSemaphoreCreateMutex();
     machine->boot_verify = true;
-    return MACHINE_OK; // err;
+    return err;
 }
 
 machine_err_t machine_set_stage(machine_t *machine, machine_stage_num_t stage_num){

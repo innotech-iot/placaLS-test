@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8">
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1.0">
+
+    <title>LaundryCtrl - Configuração</title>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        :root {
+            --background: #f3f4f6;
+            --surface: #ffffff;
+            --border: #d1d5db;
+            --text: #111827;
+            --muted: #6b7280;
+            --primary: #2563eb;
+            --primary-hover: #1d4ed8;
+            --success: #15803d;
+            --error: #dc2626;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+
+            background: var(--background);
+            color: var(--text);
+
+            font-family:
+                -apple-system,
+                BlinkMacSystemFont,
+                "Segoe UI",
+                Roboto,
+                Arial,
+                sans-serif;
+        }
+
+        .container {
+            width: min(760px, calc(100% - 32px));
+            margin: 40px auto;
+        }
+
+        header {
+            margin-bottom: 24px;
+        }
+
+        header h1 {
+            margin: 0;
+
+            font-size: 28px;
+            font-weight: 650;
+        }
+
+        header p {
+            margin: 7px 0 0;
+
+            color: var(--muted);
+            font-size: 14px;
+        }
+
+        .card {
+            margin-bottom: 20px;
+
+            background: var(--surface);
+
+            border: 1px solid var(--border);
+            border-radius: 10px;
+
+            overflow: hidden;
+        }
+
+        .card-header {
+            padding: 18px 20px;
+
+            border-bottom: 1px solid var(--border);
+        }
+
+        .card-header h2 {
+            margin: 0;
+
+            font-size: 18px;
+            font-weight: 650;
+        }
+
+        .card-header p {
+            margin: 5px 0 0;
+
+            color: var(--muted);
+            font-size: 13px;
+        }
+
+        .card-body {
+            padding: 20px;
+        }
+
+        .network {
+            padding: 16px;
+
+            border: 1px solid var(--border);
+            border-radius: 8px;
+
+            margin-bottom: 12px;
+        }
+
+        .network:last-child {
+            margin-bottom: 0;
+        }
+
+        .network-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+
+            margin-bottom: 14px;
+        }
+
+        .network-title {
+            font-size: 14px;
+            font-weight: 650;
+        }
+
+        .network-number {
+            color: var(--muted);
+            font-size: 12px;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 14px;
+        }
+
+        .field {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        label {
+            font-size: 13px;
+            font-weight: 600;
+        }
+
+        input,
+        select {
+            width: 100%;
+            height: 40px;
+
+            padding: 0 11px;
+
+            background: white;
+            color: var(--text);
+
+            border: 1px solid var(--border);
+            border-radius: 6px;
+
+            font-size: 14px;
+            outline: none;
+        }
+
+        input:focus,
+        select:focus {
+            border-color: var(--primary);
+
+            box-shadow:
+                0 0 0 2px rgba(37, 99, 235, 0.12);
+        }
+
+        .description {
+            color: var(--muted);
+            font-size: 12px;
+        }
+
+        .tls {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+
+            margin-top: 14px;
+        }
+
+        .tls input {
+            width: 17px;
+            height: 17px;
+        }
+
+        .actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 10px;
+
+            margin-top: 24px;
+        }
+
+        button {
+            height: 42px;
+
+            padding: 0 20px;
+
+            border: 0;
+            border-radius: 6px;
+
+            font-size: 14px;
+            font-weight: 600;
+
+            cursor: pointer;
+        }
+
+        .button-primary {
+            background: var(--primary);
+            color: white;
+        }
+
+        .button-primary:hover {
+            background: var(--primary-hover);
+        }
+
+        .button-primary:disabled {
+            opacity: 0.6;
+            cursor: default;
+        }
+
+        .status {
+            display: none;
+
+            margin-bottom: 20px;
+            padding: 12px 14px;
+
+            border-radius: 7px;
+
+            font-size: 13px;
+        }
+
+        .status.success {
+            display: block;
+
+            color: var(--success);
+            background: #f0fdf4;
+            border: 1px solid #bbf7d0;
+        }
+
+        .status.error {
+            display: block;
+
+            color: var(--error);
+            background: #fef2f2;
+            border: 1px solid #fecaca;
+        }
+
+        @media (max-width: 600px) {
+            .container {
+                width: calc(100% - 20px);
+                margin: 20px auto;
+            }
+
+            .grid {
+                grid-template-columns: 1fr;
+            }
+
+            .actions {
+                flex-direction: column;
+            }
+
+            button {
+                width: 100%;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <header>
+        <h1>LaundryCtrl</h1>
+        <p>Configuração inicial do dispositivo</p>
+    </header>
+
+    <div id="status" class="status"></div>
+
+    <!-- ========================================================= -->
+    <!-- WIFI -->
+    <!-- ========================================================= -->
+
+    <section class="card">
+
+        <div class="card-header">
+            <h2>Redes Wi-Fi</h2>
+
+            <p>
+                Configure as redes que o dispositivo poderá utilizar.
+            </p>
+        </div>
+
+        <div class="card-body">
+
+            <!-- NETWORK 1 -->
+
+            <div class="network">
+
+                <div class="network-header">
+                    <span class="network-title">
+                        Rede 1
+                    </span>
+
+                    <span class="network-number">
+                        net = 1
+                    </span>
+                </div>
+
+                <div class="grid">
+
+                    <div class="field">
+                        <label for="ssid1">
+                            SSID
+                        </label>
+
+                        <input
+                            id="ssid1"
+                            type="text"
+                            maxlength="32"
+                            autocomplete="off">
+                    </div>
+
+                    <div class="field">
+                        <label for="pswd1">
+                            Senha
+                        </label>
+
+                        <input
+                            id="pswd1"
+                            type="password"
+                            maxlength="64"
+                            autocomplete="off">
+                    </div>
+
+                </div>
+
+            </div>
+
+            <!-- NETWORK 2 -->
+
+            <div class="network">
+
+                <div class="network-header">
+                    <span class="network-title">
+                        Rede 2
+                    </span>
+
+                    <span class="network-number">
+                        net = 2
+                    </span>
+                </div>
+
+                <div class="grid">
+
+                    <div class="field">
+                        <label for="ssid2">
+                            SSID
+                        </label>
+
+                        <input
+                            id="ssid2"
+                            type="text"
+                            maxlength="32"
+                            autocomplete="off">
+                    </div>
+
+                    <div class="field">
+                        <label for="pswd2">
+                            Senha
+                        </label>
+
+                        <input
+                            id="pswd2"
+                            type="password"
+                            maxlength="64"
+                            autocomplete="off">
+                    </div>
+
+                </div>
+
+            </div>
+
+            <!-- NETWORK 3 -->
+
+            <div class="network">
+
+                <div class="network-header">
+                    <span class="network-title">
+                        Rede 3
+                    </span>
+
+                    <span class="network-number">
+                        net = 3
+                    </span>
+                </div>
+
+                <div class="grid">
+
+                    <div class="field">
+                        <label for="ssid3">
+                            SSID
+                        </label>
+
+                        <input
+                            id="ssid3"
+                            type="text"
+                            maxlength="32"
+                            autocomplete="off">
+                    </div>
+
+                    <div class="field">
+                        <label for="pswd3">
+                            Senha
+                        </label>
+
+                        <input
+                            id="pswd3"
+                            type="password"
+                            maxlength="64"
+                            autocomplete="off">
+                    </div>
+
+                </div>
+
+            </div>
+
+            <!-- NETWORK 4 -->
+
+            <div class="network">
+
+                <div class="network-header">
+                    <span class="network-title">
+                        Rede 4
+                    </span>
+
+                    <span class="network-number">
+                        net = 4
+                    </span>
+                </div>
+
+                <div class="grid">
+
+                    <div class="field">
+                        <label for="ssid4">
+                            SSID
+                        </label>
+
+                        <input
+                            id="ssid4"
+                            type="text"
+                            maxlength="32"
+                            autocomplete="off">
+                    </div>
+
+                    <div class="field">
+                        <label for="pswd4">
+                            Senha
+                        </label>
+
+                        <input
+                            id="pswd4"
+                            type="password"
+                            maxlength="64"
+                            autocomplete="off">
+                    </div>
+
+                </div>
+
+            </div>
+
+        </div>
+
+    </section>
+
+    <!-- ========================================================= -->
+    <!-- BROKER -->
+    <!-- ========================================================= -->
+
+    <section class="card">
+
+        <div class="card-header">
+            <h2>MQTT Broker</h2>
+
+            <p>
+                Configure o servidor MQTT utilizado pelo dispositivo.
+            </p>
+        </div>
+
+        <div class="card-body">
+
+            <div class="grid">
+
+                <div class="field">
+                    <label for="broker_host">
+                        Hostname
+                    </label>
+
+                    <input
+                        id="broker_host"
+                        type="text"
+                        maxlength="128"
+                        autocomplete="off"
+                        placeholder="mqtt.example.com">
+                </div>
+
+                <div class="field">
+                    <label for="broker_port">
+                        Porta
+                    </label>
+
+                    <input
+                        id="broker_port"
+                        type="number"
+                        min="1"
+                        max="65535"
+                        value="8883">
+                </div>
+
+            </div>
+
+            <div class="tls">
+
+                <input
+                    id="broker_tls"
+                    type="checkbox"
+                    checked>
+
+                <label for="broker_tls">
+                    TLS habilitado
+                </label>
+
+            </div>
+
+            <span class="description">
+                Quando TLS estiver habilitado, o firmware não solicitará
+                certificados ao broker.
+            </span>
+
+        </div>
+
+    </section>
+
+    <!-- ========================================================= -->
+    <!-- ACTIONS -->
+    <!-- ========================================================= -->
+
+    <div class="actions">
+
+        <button
+            id="save"
+            class="button-primary"
+            type="button">
+
+            Salvar e continuar
+
+        </button>
+
+    </div>
+
+</div>
+
+<script>
+
+const statusElement = document.getElementById("status");
+const saveButton = document.getElementById("save");
+
+
+function showStatus(message, success)
+{
+    statusElement.textContent = message;
+
+    statusElement.className =
+        success
+            ? "status success"
+            : "status error";
+}
+
+
+async function postJson(url, payload)
+{
+    const response = await fetch(url, {
+        method: "POST",
+
+        headers: {
+            "Content-Type": "application/json"
+        },
+
+        body: JSON.stringify(payload)
+    });
+
+    let data;
+
+    try {
+        data = await response.json();
+    }
+
+    catch {
+        throw new Error("Resposta inválida do dispositivo");
+    }
+
+    if(!response.ok || data.result !== 1){
+        throw new Error("Dispositivo recusou a configuração");
+    }
+
+    return data;
+}
+
+
+async function configureWifi(net)
+{
+    const ssid =
+        document.getElementById(`ssid${net}`).value;
+
+    const pswd =
+        document.getElementById(`pswd${net}`).value;
+
+    /*
+     * Não envia redes vazias.
+     */
+    if(ssid.length === 0){
+        return;
+    }
+
+    /*
+     * Payload EXATAMENTE compatível
+     * com handle_wifi_networks().
+     */
+    await postJson(
+        "/conf/wifi/networks",
+
+        {
+            net: net,
+            ssid: ssid,
+            pswd: pswd
+        }
+    );
+}
+
+
+async function configureBroker()
+{
+    const host =
+        document.getElementById("broker_host").value;
+
+    const port =
+        Number(document.getElementById("broker_port").value);
+
+    const tls =
+        document.getElementById("broker_tls").checked
+            ? 1
+            : 0;
+
+    if(host.length === 0){
+        throw new Error("Informe o hostname do broker");
+    }
+
+    if(port < 1 || port > 65535){
+        throw new Error("Porta MQTT inválida");
+    }
+
+    /*
+     * Payload EXATAMENTE compatível
+     * com handle_broker().
+     */
+    await postJson(
+        "/conf/broker",
+
+        {
+            host: host,
+            port: port,
+            tls: tls
+        }
+    );
+}
+
+
+async function confirmConfiguration()
+{
+    /*
+     * /conf/wifi/confirm não recebe payload.
+     */
+    const response = await fetch(
+        "/conf/wifi/confirm",
+        {
+            method: "POST"
+        }
+    );
+
+    let data;
+
+    try {
+        data = await response.json();
+    }
+
+    catch {
+        throw new Error("Resposta inválida do dispositivo");
+    }
+
+    if(!response.ok || data.result !== 1){
+        throw new Error(
+            "Dispositivo recusou a confirmação"
+        );
+    }
+
+    return data;
+}
+
+
+saveButton.addEventListener("click", async () => {
+
+    saveButton.disabled = true;
+
+    showStatus(
+        "Configurando redes Wi-Fi...",
+        true
+    );
+
+    try {
+
+        /*
+         * Envia cada rede individualmente.
+         *
+         * Isso corresponde exatamente ao comportamento
+         * esperado pelo endpoint /conf/wifi/networks.
+         */
+
+        for(let net = 1; net <= 4; net++){
+            await configureWifi(net);
+        }
+
+        showStatus(
+            "Configurando broker...",
+            true
+        );
+
+        await configureBroker();
+
+        showStatus(
+            "Salvando configuração...",
+            true
+        );
+
+        await confirmConfiguration();
+
+        showStatus(
+            "Configuração salva. O dispositivo será reiniciado.",
+            true
+        );
+
+    }
+
+    catch(error){
+
+        console.error(error);
+
+        showStatus(
+            error.message,
+            false
+        );
+
+        saveButton.disabled = false;
+    }
+
+});
+
+</script>
+
+</body>
+</html>

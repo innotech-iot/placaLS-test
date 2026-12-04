@@ -52,6 +52,7 @@ char topic_broker_req_key[TOPIC_NAME_LEN("broker/req/key")]                  = _
 char topic_broker_register_res[TOPIC_NAME_LEN("broker/register/result")]     = __empty_mem__;
 char topic_installation[TOPIC_NAME_LEN("installation/status")]               = __empty_mem__;
 char topic_unlock_res[TOPIC_NAME_LEN("unlock/result")]                       = __empty_mem__;
+char topic_timestamp_req[TOPIC_NAME_LEN("time/req")]                    = __empty_mem__;
 
 /** ---------------------------------- Subscribe topics ---------------------------------- */
 char topic_action_req[TOPIC_NAME_LEN("action/req")]                  = __empty_mem__;
@@ -61,13 +62,14 @@ char topic_debug[TOPIC_NAME_LEN("debug")]                            = __empty_m
 char topic_set_sw_mode[TOPIC_NAME_LEN("set/software")]               = __empty_mem__;
 char topic_config_pumps_tm[TOPIC_NAME_LEN("config/pumps/timers")]    = __empty_mem__;
 char topic_config_current[TOPIC_NAME_LEN("config/current")]          = __empty_mem__;
-char topic_config_pulse[TOPIC_NAME_LEN("config/current/result")]     = __empty_mem__;
+char topic_config_pulse[TOPIC_NAME_LEN("config/current")]            = __empty_mem__;
 char topic_config_confirm[TOPIC_NAME_LEN("config/confirm")]          = __empty_mem__;
 char topic_broker_res_ca[TOPIC_NAME_LEN("broker/res/ca")]            = __empty_mem__;
 char topic_broker_res_cert[TOPIC_NAME_LEN("broker/res/certificate")] = __empty_mem__;
 char topic_broker_res_key[TOPIC_NAME_LEN("broker/res/key")]          = __empty_mem__;
 char topic_unlock[TOPIC_NAME_LEN("unlock")]                          = __empty_mem__;
 char topic_set_machine_state[TOPIC_NAME_LEN("set/machine/state")]    = __empty_mem__;
+char topic_timestamp_res[TOPIC_NAME_LEN("time/res")]                 = __empty_mem__;
 
 const topic_t all_topics[MQTT_NUM_OF_TOPICS] = {
 /** ---------------------------------- Publish topics ---------------------------------- */
@@ -85,6 +87,7 @@ const topic_t all_topics[MQTT_NUM_OF_TOPICS] = {
     { .topic_buf = topic_broker_register_res, .topic_name = "broker/register/result"     },
     { .topic_buf = topic_installation,        .topic_name = "installation/status"        },
     { .topic_buf = topic_unlock_res,          .topic_name = "unlock/result"              },
+    { .topic_buf = topic_timestamp_req,       .topic_name = "time/req"                   },
 
 /** ---------------------------------- Subscribe topics ---------------------------------- */
     { .topic_buf = topic_action_req,        .topic_name = "action/req"             },
@@ -100,7 +103,8 @@ const topic_t all_topics[MQTT_NUM_OF_TOPICS] = {
     { .topic_buf = topic_broker_res_cert,   .topic_name = "broker/res/certificate" },
     { .topic_buf = topic_broker_res_key,    .topic_name = "broker/res/key"         },
     { .topic_buf = topic_unlock,            .topic_name = "unlock"                 },
-    { .topic_buf = topic_set_machine_state, .topic_name = "set/machine/state"      }
+    { .topic_buf = topic_set_machine_state, .topic_name = "set/machine/state"      },
+    { .topic_buf = topic_timestamp_res,     .topic_name = "time/res"               },
 };
 
 char *sub_topics[] = { 
@@ -110,7 +114,8 @@ char *sub_topics[] = {
     topic_config_current,  topic_config_pulse, 
     topic_config_confirm,  topic_broker_res_ca,
     topic_broker_res_cert, topic_broker_res_key,
-    topic_unlock,          topic_set_machine_state
+    topic_unlock,          topic_set_machine_state,
+    topic_timestamp_res
 };
 
 uint8_t connected = 0;

@@ -17,7 +17,7 @@ typedef enum {
     STAGE_4,
     DONGLE_WAS,
     DONGLE_DRY,
-    BOTAO_REDE,
+    NET_BUTTON,
     DINPUTS_PIN_COUNT
 } digital_inputs_num_t;
 

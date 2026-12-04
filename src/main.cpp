@@ -9,11 +9,17 @@
 #include "IOs.h"
 #include "LittleFS.h"
 
+#include "mqtt.h"
+#include "clock.h"
+
 void invalid_state_mode();
 
 void setup(){
     /** 1. Initialize GPIOs/MCP23017 */
     IOs_start();
+    if(!clock_init()){
+        printf("fail to init clock\n\n");
+    }
 
     /** 2. Initialize littlefs. If fail: blink led (Toggle state in 3s) */
     if(!LittleFS.begin(true, "/lfs", 10, "littlefs")){
@@ -21,18 +27,27 @@ void setup(){
     }
 
 #if FIRMWARE_RUN == PROD_FW
-    prod_setup();
+    // prod_setup();
 #else
-    fac_setup();
+    // fac_setup();
 #endif
+
+    factory_file_load();
+    machines_run();
+    wifi_init();
 }
 
 void loop(){
 #if FIRMWARE_RUN == FAC_FW
-    fac_loop();
+    // fac_loop();
 #else
-    vTaskDelete(NULL);
+    // vTaskDelete(NULL);
 #endif
+
+    if(mqtt_is_connected()){
+        // mqtt_publish("{}", MQTT_TIMESTAMP_REQ_TOPIC);
+        __delay__(3000);
+    }
 }
 
 void invalid_state_mode(){

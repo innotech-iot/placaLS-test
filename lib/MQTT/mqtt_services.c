@@ -6,6 +6,7 @@
 
 #include "machine.h"
 #include "mcp23017.h"
+#include "clock.h"
 #include "IOs.h"
 #include "macros/macros.h"
 
@@ -108,14 +109,14 @@ mqtt_services_priv_lib__ bool monitor_publish_report(){
         report_buf,
 
         "{                                      \n"
-        "   'event-timestamp': %" PRId64 ",     \n"
+        "   'event-timestamp': %ld,             \n"
         "                                       \n"
         "   'washing': {                        \n"
         "       'status': '%s',                 \n"
         "       'error': %d,                    \n"
         "       'stage': %d,                    \n"
         "       'locked': %d,                   \n"
-        "       'start-timestamp': %" PRId64 "  \n"
+        "       'start-timestamp': %ld          \n"
         "   },                                  \n"
         "                                       \n"
         "   'dryer': {                          \n"
@@ -123,7 +124,7 @@ mqtt_services_priv_lib__ bool monitor_publish_report(){
         "       'error': %d,                    \n"
         "       'stage': %d,                    \n"
         "       'locked': %d,                   \n"
-        "       'start-timestamp': %" PRId64 "  \n"
+        "       'start-timestamp': %ld          \n"
         "   },                                  \n"
         "                                       \n"
         "   'peripherals': {                    \n"
@@ -142,11 +143,6 @@ mqtt_services_priv_lib__ bool monitor_publish_report(){
         "           'stage-4': %d,              \n"
         "           'dongle-washing': %d,       \n"
         "           'dongle-dryer': %d          \n"
-        "       },                              \n"
-        "                                       \n"
-        "       'outputs': {                    \n"
-        "           'washing-relay': %d,        \n"
-        "           'dryer-relay': %d           \n"
         "       }                               \n"
         "   },                                  \n"
         "                                       \n"
@@ -167,7 +163,7 @@ mqtt_services_priv_lib__ bool monitor_publish_report(){
         "   }                                   \n"
         "}                                        ",
 
-        0LL,
+        clock_now(),
 
         machine_state_to_str(MACHINE_WASHING),
         washing.err,
@@ -193,9 +189,6 @@ mqtt_services_priv_lib__ bool monitor_publish_report(){
         IN_is_activated(STAGE_4, washing.software_mode),
         IN_is_activated(DONGLE_WAS, washing.software_mode),
         IN_is_activated(DONGLE_DRY, dryer.software_mode),
-
-        0,
-        0,
 
         mcp_read_gpiox_state(&mcp, MCP_GPIO_NUM_0x0),
         mcp_read_gpiox_state(&mcp, MCP_GPIO_NUM_0x1),

@@ -13,7 +13,7 @@ const gpio_num_t dinputs_gpio[DINPUTS_PIN_COUNT] = {
     [STAGE_4]    = GPIO_NUM_21,
     [DONGLE_WAS] = GPIO_NUM_47,
     [DONGLE_DRY] = GPIO_NUM_48,
-    [BOTAO_REDE] = GPIO_NUM_4
+    [NET_BUTTON] = GPIO_NUM_4
 };
 
 const gpio_num_t outputs_gpio[OUTPUTS_PIN_COUNT] = {

@@ -98,7 +98,7 @@ typedef struct {
     machine_st_t        state;
     machine_request_t   request;
     machine_bool_t      locked;
-    int64_t             start_oper_tm; /** Start operation timestamp */
+    uint32_t            start_oper_tm; /** Start operation timestamp */
 } machine_history_t;
 
 typedef struct {

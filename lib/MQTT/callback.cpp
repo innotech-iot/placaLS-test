@@ -5,6 +5,7 @@
 
 #include "mqtt.h"
 #include "machine.h"
+#include "clock.h"
 #include "IOs.h"
 #include "ArduinoJson.h"
 
@@ -44,6 +45,7 @@ __callback_priv_lib__ void config_current_topic(const char *data);
 __callback_priv_lib__ void config_confirm_topic(const char *data);
 __callback_priv_lib__ void broker_recv_doc(const char *data, int doc);
 __callback_priv_lib__ void set_software_mode(const char *data);
+__callback_priv_lib__ void timestamp_topic(const char *data);
 __callback_priv_lib__ void publish_tx_buf_to_action_topic_(int result);
 __callback_priv_lib__ void set_sw_mode_values_from_arrays(JsonDocument& json, const char *key, int start, int end);
 __callback_priv_lib__ cb_machine_select_t_ machine_is_valid_(const char *mchstr);
@@ -110,6 +112,15 @@ extern "C" void mqtt_callback(const char *topic, char *data){
         return;
     }
 
+    if(__topic_is__(MQTT_TIMESTAMP_RES_TOPIC)){
+        timestamp_topic(data);
+        return;
+    }
+
+    if(__topic_is__(MQTT_WASHING_CLEAN_TOPIC)){
+
+    }
+
     if(__topic_is__(MQTT_SET_MACHINE_STATE_TOPIC)){
         JsonDocument json;
         DeserializationError error = deserializeJson(json, data);
@@ -132,6 +143,7 @@ extern "C" void mqtt_callback(const char *topic, char *data){
 
 __callback_priv_lib__ void action_req_topic_(char *data){
     typedef enum {
+        OK                         = 0,
         ERROR_TO_PARSE_JSON_OBJECT = -1,
         INVALID_COMMAND            = -2,
         MACHINE_IS_BUSY            = -3,
@@ -322,6 +334,7 @@ __callback_priv_lib__ void action_req_topic_(char *data){
         .coins = coins
     };
 
+    publish_tx_buf_to_action_topic_((int)OK);
     machine_set_request(machine->select, &req);
 }
 
@@ -640,6 +653,36 @@ __callback_priv_lib__ void set_software_mode(const char *data){
     }
 
     json.clear();
+}
+
+__callback_priv_lib__ void timestamp_topic(const char *data){
+    printf("---------data: %s\n\n", data);
+
+    JsonDocument json;
+    DeserializationError error = deserializeJson(json, data);
+
+    if(error){
+        return;
+    }
+
+    if(!json["timestamp"].isNull() && json["timestamp"].is<uint32_t>()){
+        clock_sync(json["timestamp"].as<uint32_t>());
+    }
+}
+
+__callback_priv_lib__ void washing_clean_topic(const char *data){
+    JsonDocument json;
+    DeserializationError error = deserializeJson(json, data);
+
+    if(error){
+        return;
+    }
+
+    if(!washing_is_free()){
+        return;
+    }
+
+
 }
 
 __callback_priv_lib__ void set_sw_mode_values_from_arrays(JsonDocument& json, const char *key, int start, int end){

@@ -1,0 +1,33 @@
+#include "IOs.h"
+#include "macros/macros.h"
+#include "get_time.h"
+
+#define NETBTN_HOLD_EVENT_TIME 12000
+
+void netbtn_task(void *params){
+    int64_t hold_ms = 0;
+
+    __loop__ {
+        __delay__(100);
+
+        if(!IN_is_activated(NET_BUTTON, false)){
+            if(hold_ms){
+                printf("Net button released\n");
+            }
+
+            hold_ms = 0;
+            continue;
+        }
+
+        if(!hold_ms){
+            printf("Net button pressed\n");
+            hold_ms = get_tm_ms();
+            continue;
+        }
+
+        if(get_tm_ms() - hold_ms >= NETBTN_HOLD_EVENT_TIME){
+            printf("Net button hold event\n");
+            hold_ms = 0;
+        }
+    }
+}
