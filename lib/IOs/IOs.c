@@ -2,6 +2,7 @@
 #include "get_time.h"
 #include "FreeRTOS.h"
 #include "mcp23017.h"
+#include "button.h"
 #include "macros/macros.h"
 
 #define __ios_priv_lib__ static inline
@@ -69,6 +70,7 @@ void IOs_start(){
     xTaskCreate(IN_read_task_, "IN-Read", 2048, NULL, 1, NULL);
     /** Pause to wait IOs_read_task done first readings */
     __delay__(500);
+    netbtn_init();
 }
 
 void IN_read_task_(void *params){

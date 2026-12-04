@@ -27,14 +27,10 @@ void setup(){
     }
 
 #if FIRMWARE_RUN == PROD_FW
-    // prod_setup();
+    prod_setup();
 #else
     // fac_setup();
 #endif
-
-    factory_file_load();
-    machines_run();
-    wifi_init();
 }
 
 void loop(){

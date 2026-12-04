@@ -2,9 +2,11 @@
 #include "macros/macros.h"
 #include "get_time.h"
 
+#include "freertos/FreeRTOS.h"
+
 #define NETBTN_HOLD_EVENT_TIME 12000
 
-void netbtn_task(void *params){
+static void netbtn_task(void *params){
     int64_t hold_ms = 0;
 
     __loop__ {
@@ -30,4 +32,8 @@ void netbtn_task(void *params){
             hold_ms = 0;
         }
     }
+}
+
+void netbtn_init(){
+    xTaskCreate(netbtn_task, "netbtn", 2048, NULL, 1, NULL);
 }
