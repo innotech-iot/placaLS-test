@@ -110,6 +110,8 @@ mqtt_services_priv_lib__ bool monitor_publish_report(){
 
         "{                                      \n"
         "   'event-timestamp': %ld,             \n"
+        "   'firmware-version: %s,              \n"
+        "   'firmware-updating': %d,            \n"
         "                                       \n"
         "   'washing': {                        \n"
         "       'status': '%s',                 \n"
@@ -164,6 +166,8 @@ mqtt_services_priv_lib__ bool monitor_publish_report(){
         "}                                        ",
 
         clock_now(),
+        "0.0.1",
+        0,
 
         machine_state_to_str(MACHINE_WASHING),
         washing.err,

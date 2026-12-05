@@ -30,7 +30,7 @@ typedef enum {
 typedef enum {
     RELAY_WAS = 0,
     RELAY_DRY,
-    LED_ENERGY,
+    LED_FEEDBACK,
     LED_WIFI,
     LED_SERVER,
     MCP_RESET,

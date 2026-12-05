@@ -9,7 +9,7 @@
 #include "IOs.h"
 #include "LittleFS.h"
 
-#include "mqtt.h"
+#include "led.h"
 #include "clock.h"
 
 void invalid_state_mode();
@@ -17,6 +17,7 @@ void invalid_state_mode();
 void setup(){
     /** 1. Initialize GPIOs/MCP23017 */
     IOs_start();
+
     if(!clock_init()){
         printf("fail to init clock\n\n");
     }
@@ -26,31 +27,28 @@ void setup(){
         invalid_state_mode();
     }
 
+    led_init();
+
 #if FIRMWARE_RUN == PROD_FW
     prod_setup();
 #else
-    // fac_setup();
+    fac_setup();
 #endif
 }
 
 void loop(){
 #if FIRMWARE_RUN == FAC_FW
-    // fac_loop();
+    fac_loop();
 #else
-    // vTaskDelete(NULL);
+    vTaskDelete(NULL);
 #endif
-
-    if(mqtt_is_connected()){
-        // mqtt_publish("{}", MQTT_TIMESTAMP_REQ_TOPIC);
-        __delay__(3000);
-    }
 }
 
 void invalid_state_mode(){
     __loop__ {
-        OUT_activate(LED_ENERGY);
+        OUT_activate(LED_FEEDBACK);
         __delay__(3000);
-        OUT_deactivate(LED_ENERGY);
+        OUT_deactivate(LED_FEEDBACK);
         __delay__(3000);
     }
 }

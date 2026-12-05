@@ -52,6 +52,19 @@ machine_err_t machine_setup(machine_t *machine, machine_select_t select){
 
     machine->semph = xSemaphoreCreateMutex();
     machine->boot_verify = true;
+
+    if(machine->history.state == MACHINE_BUSY){
+        if(machine_is_free(machine)){
+            __rstmem__(machine->history.stage, sizeof(machine->history.stage));
+            __rstmem__(&machine->history.request, sizeof(machine->history.request));
+
+            machine->history.stage_num = MACHINE_STAGE_I;
+            machine->history.start_oper_tm = 0;
+
+            machine_set_state(machine, MACHINE_FREE);
+        }
+    }
+
     return err;
 }
 

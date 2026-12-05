@@ -88,6 +88,7 @@ typedef struct {
 } machine_stage_t;
 
 typedef struct {
+    uint32_t       epoch;
     machine_bool_t req;
     uint8_t        coins;
 } machine_request_t;
@@ -140,6 +141,7 @@ bool machine_is_locked(machine_t *machine);
 bool machine_is_free(machine_t *machine);
 
 void machines_run();
+void machines_finish();
 
 #ifdef __cplusplus
 }

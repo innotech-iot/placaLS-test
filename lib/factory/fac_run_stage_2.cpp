@@ -76,6 +76,11 @@ void fac_run_stage_2_loop(){
         mqtt_publish("{'register': 1}", MQTT_BROKER_REGISTER_RES_TOPIC);
     }
 
+    mqtt_publish("{}", MQTT_TIMESTAMP_REQ_TOPIC);
+    __delay__(200);
+    mqtt_publish("{}", MQTT_TIMESTAMP_REQ_TOPIC);
+    __delay__(200);
+
     __delay__(200);
     ESP.restart();
 }

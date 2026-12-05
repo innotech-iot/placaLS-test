@@ -326,6 +326,9 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
                 esp_mqtt_client_subscribe_single(mqtt, sub_topics[i], 0);
             }
 
+            __delay__(100);
+            mqtt_publish("{}", MQTT_TIMESTAMP_REQ_TOPIC);
+
             break;
 
         case MQTT_EVENT_DISCONNECTED:

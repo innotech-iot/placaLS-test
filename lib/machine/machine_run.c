@@ -3,11 +3,12 @@
 #include "mqtt.h"
 #include "mqtt_services.h"
 #include "factory_conf.h"
+#include "fw_run.h"
 #include "get_time.h"
 #include "IOs.h"
 #include "macros/macros.h"
 
-#define WAIT_MACHINE_TIMEOUT 30000
+#define WAIT_MACHINE_TIMEOUT 15000
 
 #define __machine_violation_guard__(machine)    \
     machine_violation_guard(machine);           \
@@ -34,6 +35,9 @@
 
 typedef void (*machine_controller_t)(void);
 
+TaskHandle_t was_task_hand = NULL;
+TaskHandle_t dry_task_hand = NULL;
+
 __machine_priv_lib__ void machine_violation_guard(machine_t *machine);
 __machine_priv_lib__ void machine_error_guard(machine_t *machine, bool *already_err);
 __machine_priv_lib__ void machine_request_guard(machine_t *machine);
@@ -49,8 +53,20 @@ void machines_run(){
     washing_setup();
     dryer_setup();
 
-    // xTaskCreate(machine_run_task, "was-task", 4096, &washing, 1, NULL);
-    // xTaskCreate(machine_run_task, "dry-task", 4096, &dryer, 1, NULL);
+    xTaskCreate(machine_run_task, "was-task", 4096, &washing, 1, &was_task_hand);
+    xTaskCreate(machine_run_task, "dry-task", 4096, &dryer, 1, &dry_task_hand);
+}
+
+void machines_finish(){
+#if FIRMWARE_RUN == PROD_FW
+
+    vTaskDelete(was_task_hand);
+    vTaskDelete(dry_task_hand);
+
+    reset_machine_history(&washing);
+    reset_machine_history(&dryer);
+
+#endif
 }
 
 static void machine_print(const machine_t *machine){
@@ -228,9 +244,6 @@ __machine_priv_lib__ void activate_stage_pumps(machine_stage_num_t stage_num){
             continue;
         }
 
-        /*
-         * Garante que nenhuma outra bomba permaneça ligada.
-         */
         deactivate_pumps();
         mcp_gpio_num_t gpio = machine_pump_to_gpio(pump);
 
@@ -251,14 +264,6 @@ __machine_priv_lib__ void activate_stage_pumps(machine_stage_num_t stage_num){
          * HIGH = pump OFF
          */
         mcp_write(&mcp, gpio, true);
-
-        /*
-         * Só marca como usada depois que terminou.
-         *
-         * Se o ESP reiniciar durante o __delay__(),
-         * essa bomba continuará marcada como não usada
-         * e será executada novamente após o reboot.
-         */
         machine_set_pump_used(&washing, stage_num, i);
     }
 }

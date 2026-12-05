@@ -4,6 +4,7 @@
 #include "mqtt.h"
 #include "factory_conf.h"
 #include "macros/macros.h"
+#include "led.h"
 
 static void wifi_task(void *params);
 
@@ -67,6 +68,8 @@ static bool connect_best_registered_network(factory_conf_t *conf){
     WiFi.disconnect(false);
     printf("trying to connect on Wi-Fi...\n");
     delay(100);
+
+    set_led_state(LED_WIFI_CONNECTING_STATE);
 
     WiFi.begin(
         selected->ssid,
@@ -139,6 +142,7 @@ static void wifi_task(void *params){
             else {
                 /** MQTT connection create */
                 connect_to_broker(conf);
+                set_led_state(LED_NORMAL_STATE);
             }
         }
 
