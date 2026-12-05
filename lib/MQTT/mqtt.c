@@ -70,6 +70,7 @@ char topic_broker_res_key[TOPIC_NAME_LEN("broker/res/key")]          = __empty_m
 char topic_unlock[TOPIC_NAME_LEN("unlock")]                          = __empty_mem__;
 char topic_set_machine_state[TOPIC_NAME_LEN("set/machine/state")]    = __empty_mem__;
 char topic_timestamp_res[TOPIC_NAME_LEN("time/res")]                 = __empty_mem__;
+char topic_update[TOPIC_NAME_LEN("update")]                          = __empty_mem__;
 
 const topic_t all_topics[MQTT_NUM_OF_TOPICS] = {
 /** ---------------------------------- Publish topics ---------------------------------- */
@@ -105,6 +106,7 @@ const topic_t all_topics[MQTT_NUM_OF_TOPICS] = {
     { .topic_buf = topic_unlock,            .topic_name = "unlock"                 },
     { .topic_buf = topic_set_machine_state, .topic_name = "set/machine/state"      },
     { .topic_buf = topic_timestamp_res,     .topic_name = "time/res"               },
+    { .topic_buf = topic_update,            .topic_name = "update"                 },
 };
 
 char *sub_topics[] = { 
@@ -115,7 +117,7 @@ char *sub_topics[] = {
     topic_config_confirm,  topic_broker_res_ca,
     topic_broker_res_cert, topic_broker_res_key,
     topic_unlock,          topic_set_machine_state,
-    topic_timestamp_res
+    topic_timestamp_res,   topic_update
 };
 
 uint8_t connected = 0;

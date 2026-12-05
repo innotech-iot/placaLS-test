@@ -6,6 +6,7 @@
 #include "mqtt.h"
 #include "machine.h"
 #include "clock.h"
+#include "ota.h"
 #include "IOs.h"
 #include "ArduinoJson.h"
 
@@ -46,6 +47,7 @@ __callback_priv_lib__ void config_confirm_topic(const char *data);
 __callback_priv_lib__ void broker_recv_doc(const char *data, int doc);
 __callback_priv_lib__ void set_software_mode(const char *data);
 __callback_priv_lib__ void timestamp_topic(const char *data);
+__callback_priv_lib__ void update_topic(const char *data);
 __callback_priv_lib__ void publish_tx_buf_to_action_topic_(int result);
 __callback_priv_lib__ void set_sw_mode_values_from_arrays(JsonDocument& json, const char *key, int start, int end);
 __callback_priv_lib__ cb_machine_select_t_ machine_is_valid_(const char *mchstr);
@@ -119,6 +121,10 @@ extern "C" void mqtt_callback(const char *topic, char *data){
 
     if(__topic_is__(MQTT_WASHING_CLEAN_TOPIC)){
 
+    }
+
+    if(__topic_is__(MQTT_UPDATE_TOPIC)){
+        update_topic(data);
     }
 
     if(__topic_is__(MQTT_SET_MACHINE_STATE_TOPIC)){
@@ -656,8 +662,6 @@ __callback_priv_lib__ void set_software_mode(const char *data){
 }
 
 __callback_priv_lib__ void timestamp_topic(const char *data){
-    printf("---------data: %s\n\n", data);
-
     JsonDocument json;
     DeserializationError error = deserializeJson(json, data);
 
@@ -667,6 +671,20 @@ __callback_priv_lib__ void timestamp_topic(const char *data){
 
     if(!json["timestamp"].isNull() && json["timestamp"].is<uint32_t>()){
         clock_sync(json["timestamp"].as<uint32_t>());
+    }
+}
+
+__callback_priv_lib__ void update_topic(const char *data){
+    JsonDocument json;
+    DeserializationError error = deserializeJson(json, data);
+
+    if(error){
+        return;
+    }
+
+    if(!json["url"].isNull() && json["url"].is<const char*>()){
+        const char *url = json["url"].as<const char*>();
+        ota_start(url);
     }
 }
 

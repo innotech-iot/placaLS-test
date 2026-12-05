@@ -21,7 +21,7 @@ void led_init(){
 }
 
 void set_led_state(led_state_t new_state){
-    if(new_state > lstate || lstate == LED_NORMAL_STATE){
+    if(new_state > lstate || new_state == LED_NORMAL_STATE){
         lstate = new_state;
     }    
 }

@@ -4,6 +4,7 @@
 #include "machine.h"
 #include "macros/macros.h"
 
+#include <WiFi.h>
 #include <Arduino.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -17,37 +18,38 @@
 #define OTA_BUFFER_SIZE     2048
 
 typedef struct {
-    const char *url;
+    char url[512];
 } ota_params_t;
+
+bool updating = false;
 
 static void ota_task(void *params);
 
 void ota_start(const char *url){
-    if(url == NULL){
+    if(url == NULL || updating){
         return;
     }
 
+    updating = true;
     machines_finish();
     set_led_state(LED_UPDATING_STATE);
 
-    ota_params_t *ota = new ota_params_t;
-    ota->url = url;
+    static ota_params_t ota = __empty_mem__;
+    __atrstr__(ota.url, =, url);
 
-    xTaskCreate(ota_task, "ota", OTA_TASK_STACK_SIZE, ota, OTA_TASK_PRIORITY, NULL);
+    xTaskCreate(ota_task, "ota", OTA_TASK_STACK_SIZE, &ota, OTA_TASK_PRIORITY, NULL);
 }
 
 static void ota_task(void *params){
     ota_params_t *ota = (ota_params_t *)params;
 
-    WiFiClientSecure client;
+    WiFiClient client;
     HTTPClient http;
 
     printf("[OTA]> Starting OTA: %s\n", ota->url);
-    client.setInsecure();
 
     if(!http.begin(client, ota->url)){
         printf("[OTA]> Failed to initialize HTTP\n");
-        delete ota;
         ESP.restart();
         vTaskDelete(NULL);
         return;
@@ -58,7 +60,6 @@ static void ota_task(void *params){
     if(http_code != HTTP_CODE_OK){
         printf("[OTA]> HTTP error: %d\n", http_code);
         http.end();
-        delete ota;
         ESP.restart();
         vTaskDelete(NULL);
         return;
@@ -69,7 +70,6 @@ static void ota_task(void *params){
     if(content_length <= 0){
         printf("[OTA]> Invalid content length\n");
         http.end();
-        delete ota;
         ESP.restart();
         vTaskDelete(NULL);
         return;
@@ -80,14 +80,12 @@ static void ota_task(void *params){
     if(!Update.begin(content_length)){
         printf("[OTA]> Update.begin failed\n");
         http.end();
-        delete ota;
         ESP.restart();
         vTaskDelete(NULL);
         return;
     }
 
     WiFiClient *stream = http.getStreamPtr();
-
     uint8_t buffer[OTA_BUFFER_SIZE];
 
     size_t total_written = 0;
@@ -120,7 +118,6 @@ static void ota_task(void *params){
 
             Update.abort();
             http.end();
-            delete ota;
             ESP.restart();
             vTaskDelete(NULL);
             return;
@@ -147,7 +144,6 @@ static void ota_task(void *params){
 
         Update.abort();
         http.end();
-        delete ota;
         ESP.restart();
         vTaskDelete(NULL);
         return;
@@ -159,7 +155,6 @@ static void ota_task(void *params){
         __delay__(200);
 
         http.end();
-        delete ota;
         ESP.restart();
         vTaskDelete(NULL);
         return;
@@ -171,7 +166,6 @@ static void ota_task(void *params){
         __delay__(200);
 
         http.end();
-        delete ota;
         ESP.restart();
         vTaskDelete(NULL);
         return;
@@ -182,7 +176,6 @@ static void ota_task(void *params){
     __delay__(200);
 
     http.end();
-    delete ota;
 
     vTaskDelay(pdMS_TO_TICKS(1000));
     ESP.restart();

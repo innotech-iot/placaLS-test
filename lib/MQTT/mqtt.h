@@ -52,6 +52,7 @@ typedef enum {
     MQTT_UNLOCK_TOPIC,
     MQTT_SET_MACHINE_STATE_TOPIC,
     MQTT_TIMESTAMP_RES_TOPIC,
+    MQTT_UPDATE_TOPIC,
     MQTT_NUM_OF_SUB_TOPICS
 } mqtt_subscribe_topics_t;
 
