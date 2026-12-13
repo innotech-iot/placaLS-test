@@ -11,6 +11,7 @@
 
 #include "led.h"
 #include "clock.h"
+#include "config_portal.h"
 
 void invalid_state_mode();
 
@@ -31,6 +32,10 @@ void setup(){
 
 #if FIRMWARE_RUN == PROD_FW
     prod_setup();
+
+    if(config_portal_init() != ESP_OK){
+        printf("[CONFIG]> Portal initialization failed\n");
+    }
 #else
     fac_setup();
 #endif

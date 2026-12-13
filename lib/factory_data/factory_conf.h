@@ -83,6 +83,7 @@ extern "C" {
 #endif
 
 bool factory_file_save(void);
+bool factory_file_save_copy(const factory_file_t *file);
 bool factory_file_load(void);
 
 #ifdef __cplusplus

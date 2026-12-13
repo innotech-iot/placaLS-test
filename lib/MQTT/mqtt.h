@@ -68,6 +68,7 @@ extern "C" {
 esp_err_t mqtt_connection(mqtt_conn_t *conn);
 int mqtt_publish(char *data, const mqtt_publish_topics_t topic);
 bool mqtt_is_connected();
+void mqtt_stop(void);
 
 #ifdef __cplusplus
 }

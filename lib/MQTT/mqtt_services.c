@@ -1,8 +1,11 @@
 #include <string.h>
+#include <inttypes.h>
+#include <math.h>
 
 #include "esp_wifi.h"
 #include "mqtt_services.h"
 #include "mqtt.h"
+#include "dosing.h"
 
 #include "machine.h"
 #include "mcp23017.h"
@@ -96,6 +99,56 @@ mqtt_services_priv_lib__ void get_wifi_ap_info(wifi_ap_record_t *ap_info, char *
     pswd[1] = '\0';
 }
 
+mqtt_services_priv_lib__ bool get_dosing_report(char *buf, size_t buf_sz){
+    dosing_state_t dosing = { 0 };
+
+    if(!dosing_get_state(&dosing)){
+        memset(dosing.mac, 0xFF, sizeof(dosing.mac));
+    }
+
+    char report_buf[768] = "null";
+
+    if(dosing.report_valid){
+        const dosing_report_t *report = &dosing.report;
+        char current[32] = "null";
+
+        if(isfinite(report->io.input.i)){
+            snprintf(current, sizeof(current), "%.9g", (double)report->io.input.i);
+        }
+
+        int len = snprintf(
+            report_buf, sizeof(report_buf),
+            "{'s_mac':'%02X:%02X:%02X:%02X:%02X:%02X',"
+            "'io':{'input':{'i':%s,'opx':[%u,%u,%u,%u],'alert_n':%u},"
+            "'output':{'pumps':[%u,%u,%u,%u],'pumps_cut':%u,'fail_rst':%u,'valve':%u}},"
+            "'status':%d,'mode':%d}",
+            report->s_mac[0], report->s_mac[1], report->s_mac[2],
+            report->s_mac[3], report->s_mac[4], report->s_mac[5],
+            current,
+            report->io.input.opx[0], report->io.input.opx[1], report->io.input.opx[2], report->io.input.opx[3],
+            report->io.input.alert_n,
+            report->io.output.pumps[0], report->io.output.pumps[1], report->io.output.pumps[2], report->io.output.pumps[3],
+            report->io.output.pumps_cut, report->io.output.fail_rst, report->io.output.valve,
+            report->status, report->mode
+        );
+
+        if(len < 0 || (size_t)len >= sizeof(report_buf)){
+            return false;
+        }
+    }
+
+    int len = snprintf(
+        buf, buf_sz,
+        "{'mac':'%02X:%02X:%02X:%02X:%02X:%02X','paired':%s,'online':%s,"
+        "'report-valid':%s,'last-report-ms':%" PRId64 ",'report':%s}",
+        dosing.mac[0], dosing.mac[1], dosing.mac[2], dosing.mac[3], dosing.mac[4], dosing.mac[5],
+        dosing.paired ? "true" : "false", dosing.online ? "true" : "false",
+        dosing.report_valid ? "true" : "false", dosing.last_report_ms, report_buf
+    );
+
+    return len >= 0 && (size_t)len < buf_sz;
+}
+
 mqtt_services_priv_lib__ bool monitor_publish_report(){
     __mqtt_services_lock__(mqtt_monitor);
     memset(report_buf, 0, sizeof(report_buf));
@@ -105,12 +158,19 @@ mqtt_services_priv_lib__ bool monitor_publish_report(){
 
     get_wifi_ap_info(&ap_info, pswd);
 
-    sprintf(
-        report_buf,
+    char dosing_buf[1024] = { 0 };
+
+    if(!get_dosing_report(dosing_buf, sizeof(dosing_buf))){
+        __mqtt_services_unlock__(mqtt_monitor);
+        return false;
+    }
+
+    int len = snprintf(
+        report_buf, sizeof(report_buf),
 
         "{                                      \n"
         "   'event-timestamp': %ld,             \n"
-        "   'firmware-version: %s,              \n"
+        "   'firmware-version': '%s',           \n"
         "   'firmware-updating': %d,            \n"
         "                                       \n"
         "   'washing': {                        \n"
@@ -132,7 +192,7 @@ mqtt_services_priv_lib__ bool monitor_publish_report(){
         "   'peripherals': {                    \n"
         "       'mcp': '%s',                    \n"
         "       'rtc': '%s',                    \n"
-        "       'aux-board': '%s'               \n"
+        "       'dosing': %s                    \n"
         "   },                                  \n"
         "                                       \n"
         "   'io': {                             \n"
@@ -165,7 +225,7 @@ mqtt_services_priv_lib__ bool monitor_publish_report(){
         "   }                                   \n"
         "}                                        ",
 
-        clock_now(),
+        (long)clock_now(),
         "0.0.1",
         0,
 
@@ -173,17 +233,17 @@ mqtt_services_priv_lib__ bool monitor_publish_report(){
         washing.err,
         washing.history.stage_num,
         washing.history.locked,
-        washing.history.start_oper_tm,
+        (long)washing.history.start_oper_tm,
 
         machine_state_to_str(MACHINE_DRYER),
         dryer.err,
         dryer.history.stage_num,
         dryer.history.locked,
-        dryer.history.start_oper_tm,
+        (long)dryer.history.start_oper_tm,
 
         "online",
         "online",
-        "online",
+        dosing_buf,
 
         IN_is_activated(WASHING_STATE, washing.software_mode),
         IN_is_activated(DRYER_STATE, dryer.software_mode),
@@ -206,6 +266,11 @@ mqtt_services_priv_lib__ bool monitor_publish_report(){
         pswd,
         ap_info.rssi
     );
+
+    if(len < 0 || (size_t)len >= sizeof(report_buf)){
+        __mqtt_services_unlock__(mqtt_monitor);
+        return false;
+    }
 
     mqtt_publish(report_buf, MQTT_STATUS_TOPIC);
     __mqtt_services_unlock__(mqtt_monitor);

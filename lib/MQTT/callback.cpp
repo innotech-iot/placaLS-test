@@ -1,9 +1,13 @@
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
 #include <string.h>
 
 #include "mqtt.h"
+#include "aes128.h"
+#include "dosing.h"
+#include "config_portal.h"
 #include "machine.h"
 #include "clock.h"
 #include "ota.h"
@@ -58,7 +62,11 @@ extern "C" void mqtt_callback(const char *topic, char *data){
 #define __topic_is__(topic_id) \
     (!strncmp(topic, all_topics[topic_id + MQTT_NUM_OF_PUB_TOPICS].topic_buf, strlen(all_topics[topic_id].topic_buf)))
 
-    printf("[MQTT::CB]> Topic: %s | Payload: %s\n\n\n", topic, data);
+    printf("[MQTT::CB]> Topic: %s\n", topic);
+
+    if(config_portal_is_active()){
+        return;
+    }
 
     if(__topic_is__(MQTT_ACTION_REQ_TOPIC)){
         action_req_topic_(data);
@@ -154,6 +162,8 @@ __callback_priv_lib__ void action_req_topic_(char *data){
         INVALID_COMMAND            = -2,
         MACHINE_IS_BUSY            = -3,
         MACHINE_ALREADY_REQUESTED  = -4,
+        DOSING_NOT_CONFIGURED      = -9,
+        DOSING_NOT_RESPONDING      = -10,
     } result_t_;
 
     create_json(publish_tx_buf_to_action_topic_((int)ERROR_TO_PARSE_JSON_OBJECT));
@@ -170,6 +180,18 @@ __callback_priv_lib__ void action_req_topic_(char *data){
 
     if(machine_select == CB_SEL_NOTHING){
         publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
+        return;
+    }
+
+    dosing_state_t dosing = { 0 };
+
+    if(!dosing_get_state(&dosing) || !dosing.paired){
+        publish_tx_buf_to_action_topic_((int)DOSING_NOT_CONFIGURED);
+        return;
+    }
+
+    if(!dosing.report_valid || !dosing.online){
+        publish_tx_buf_to_action_topic_((int)DOSING_NOT_RESPONDING);
         return;
     }
 
@@ -583,33 +605,18 @@ __callback_priv_lib__ void broker_recv_doc(const char *data, int doc){
     char path[64];
     snprintf(path, sizeof(path), "/lfs/broker/%s", docs[doc]);
 
-    FILE *file = fopen(path, "wb");
-
-    if(!file){
-        if(mkdir("/lfs/broker", 0777) != 0){
-            printf("ret 3\n");
-            return;
-        }
-
-        file = fopen(path, "wb");
-
-        if(!file){
-            printf("ret 4\n");
-            return;
-        }
-    }
-
-    size_t len = strlen(file_data);
-
-    if(fwrite(file_data, 1, len, file) != len){
-        fclose(file);
-        printf("ret 5\n");
+    if(mkdir("/lfs/broker", 0777) != 0 && errno != EEXIST){
         return;
     }
 
-    printf("ret 6\n");
+    esp_err_t err = aes128_save_file(path, file_data, strlen(file_data));
+
+    if(err){
+        printf("[MQTT]> Broker file save error: %s\n", esp_err_to_name(err));
+        return;
+    }
+
     *flag = true;
-    fclose(file);
 }
 
 #endif

@@ -1,6 +1,7 @@
 #include "IOs.h"
 #include "macros/macros.h"
 #include "get_time.h"
+#include "config_portal.h"
 
 #include "freertos/FreeRTOS.h"
 
@@ -29,6 +30,7 @@ static void netbtn_task(void *params){
 
         if(get_tm_ms() - hold_ms >= NETBTN_HOLD_EVENT_TIME){
             printf("Net button hold event\n");
+            config_portal_open();
 
             while(IN_is_activated(NET_BUTTON, false)){
                 __delay__(500);

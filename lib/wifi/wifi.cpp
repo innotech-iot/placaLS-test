@@ -1,23 +1,49 @@
 #include <WiFi.h>
+#include <atomic>
 
 #include "wifi.hpp"
 #include "mqtt.h"
 #include "factory_conf.h"
 #include "macros/macros.h"
 #include "led.h"
+#include "dosing.h"
 
 static void wifi_task(void *params);
+static SemaphoreHandle_t wifi_lock = NULL;
+static std::atomic<bool> config_mode(false);
 
 void wifi_init(){
+    wifi_lock = xSemaphoreCreateMutex();
+
+    if(!wifi_lock){
+        printf("[Wi-Fi]> Mutex allocation failed\n");
+        return;
+    }
+
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(false);
+    esp_err_t err = dosing_init();
+
+    if(err){
+        printf("[DOSING]> Init error: %s\n", esp_err_to_name(err));
+    }
+
     xTaskCreate(wifi_task, "wifi", 4096, &factory_file.conf, 1, NULL);
+}
+
+bool wifi_config_lock(){
+    config_mode.store(true);
+    return wifi_lock && xSemaphoreTake(wifi_lock, pdMS_TO_TICKS(20000)) == pdTRUE;
+}
+
+void wifi_config_stop_reconnect(){
+    config_mode.store(true);
 }
 
 static bool connect_best_registered_network(factory_conf_t *conf){
     int16_t scan_count = WiFi.scanNetworks();
 
-    if(scan_count <= 0){
+    if(config_mode.load() || scan_count <= 0){
         WiFi.scanDelete();
         return false;
     }
@@ -126,26 +152,36 @@ static void wifi_task(void *params){
     factory_conf_t *conf = (factory_conf_t*)params;
 
     __loop__ {
-        if(WiFi.status() != WL_CONNECTED){
+        if(config_mode.load()){
+            __delay__(100);
+            continue;
+        }
+
+        if(xSemaphoreTake(wifi_lock, pdMS_TO_TICKS(100)) != pdTRUE){
+            __delay__(100);
+            continue;
+        }
+
+        if(!config_mode.load() && WiFi.status() != WL_CONNECTED){
             connect_best_registered_network(conf);
             uint32_t start = millis();
 
-            while(WiFi.status() != WL_CONNECTED && millis() - start < 10000){
+            while(!config_mode.load() && WiFi.status() != WL_CONNECTED && millis() - start < 10000){
                 __delay__(100);
             }
 
             if(WiFi.status() != WL_CONNECTED){
                 WiFi.disconnect(false);
-                __delay__(5000);
             }
 
-            else {
+            else if(!config_mode.load()){
                 /** MQTT connection create */
                 connect_to_broker(conf);
                 set_led_state(LED_NORMAL_STATE);
             }
         }
 
+        xSemaphoreGive(wifi_lock);
         __delay__(1000);
     }
 }

@@ -7,29 +7,46 @@
 
 #define FACTORY_CONF_PATH "/lfs/sys/factory.bin"
 #define FACTORY_CONF_DIR  "/lfs/sys"
+#define FACTORY_CONF_TEMP_PATH "/lfs/sys/factory.tmp"
 
 factory_file_t factory_file = { 0 };
 
 bool factory_file_save(void){
+    factory_file.magic = FACTORY_CONF_MAGIC;
+    factory_file.version = FACTORY_CONF_VERSION;
+    return factory_file_save_copy(&factory_file);
+}
+
+bool factory_file_save_copy(const factory_file_t *config){
+    if(!config){
+        return false;
+    }
+
     FILE *file;
 
     if(mkdir(FACTORY_CONF_DIR, 0777) != 0 && errno != EEXIST){
         return false;
     }
 
-    file = fopen(FACTORY_CONF_PATH, "wb");
+    file = fopen(FACTORY_CONF_TEMP_PATH, "wb");
 
     if(file == NULL){
         return false;
     }
 
-    factory_file.magic = FACTORY_CONF_MAGIC;
-    factory_file.version = FACTORY_CONF_VERSION;
+    factory_file_t copy = *config;
+    copy.magic = FACTORY_CONF_MAGIC;
+    copy.version = FACTORY_CONF_VERSION;
 
-    size_t written = fwrite(&factory_file, sizeof(factory_file), 1, file);
-    fclose(file);
+    size_t written = fwrite(&copy, sizeof(copy), 1, file);
+    int closed = fclose(file);
 
-    return written == 1;
+    if(written != 1 || closed || rename(FACTORY_CONF_TEMP_PATH, FACTORY_CONF_PATH)){
+        remove(FACTORY_CONF_TEMP_PATH);
+        return false;
+    }
+
+    return true;
 }
 
 bool factory_file_format(void){

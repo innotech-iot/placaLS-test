@@ -6,16 +6,20 @@
 #include "callback.h"
 #include "macros/macros.h"
 
+#include "aes128.h"
+#include "fw_run.h"
+
+#if FIRMWARE_RUN == FAC_FW
 #define FACTORY_MODE
+#endif
 
 #define GENERIC_ID "laundryctrl-AABBCCDDEEFF/"
 
 #define TOPIC_NAME_LEN(NAME) sizeof(GENERIC_ID NAME)
 
 #define FS_ERROR_OR_FILE_NOT_FOUND (-1)
-#define FILE_EMPTY                 (-2)
 
-#define MQTT_BROKER_FILES_SZ 2048
+#define MQTT_BROKER_FILES_SZ AES128_DOCUMENT_SZ
 
 #define __mqtt_priv_lib__ static inline
 
@@ -52,7 +56,7 @@ char topic_broker_req_key[TOPIC_NAME_LEN("broker/req/key")]                  = _
 char topic_broker_register_res[TOPIC_NAME_LEN("broker/register/result")]     = __empty_mem__;
 char topic_installation[TOPIC_NAME_LEN("installation/status")]               = __empty_mem__;
 char topic_unlock_res[TOPIC_NAME_LEN("unlock/result")]                       = __empty_mem__;
-char topic_timestamp_req[TOPIC_NAME_LEN("time/req")]                    = __empty_mem__;
+char topic_timestamp_req[TOPIC_NAME_LEN("time/req")]                         = __empty_mem__;
 
 /** ---------------------------------- Subscribe topics ---------------------------------- */
 char topic_action_req[TOPIC_NAME_LEN("action/req")]                  = __empty_mem__;
@@ -165,33 +169,11 @@ esp_err_t mqtt_connection(mqtt_conn_t *conn){
 
 #else
 
-    size_t ca_len = ca_pem_end - ca_pem_start;
-    size_t cert_len = esp_test_01_pem_end - esp_test_01_pem_start;
-    size_t pkey_len = esp_test_01_key_end - esp_test_01_key_start;
-
     const char *ca = (const char*)ca_pem_start;
     const char *cert = (const char*)esp_test_01_pem_start;
     const char *pkey = (const char*)esp_test_01_key_start;
     
 #endif
-
-    if(tls_enable){
-        printf("CA len: %zu\n", ca_len);
-        printf("CERT len: %zu\n", cert_len);
-        printf("KEY len: %zu\n", pkey_len);
-
-        printf("CA:\n");
-        fwrite(ca, 1, ca_len, stdout);
-        printf("\n");
-
-        printf("CERT:\n");
-        fwrite(cert, 1, cert_len, stdout);
-        printf("\n");
-
-        printf("KEY:\n");
-        fwrite(pkey, 1, pkey_len, stdout);
-        printf("\n");
-    }
 
     esp_mqtt_client_config_t conf = { 0 };
     conf.broker.address.uri = conn->uri;
@@ -280,6 +262,14 @@ bool mqtt_is_connected(){
     return connected;
 }
 
+void mqtt_stop(void){
+    if(mqtt){
+        esp_mqtt_client_stop(mqtt);
+    }
+
+    connected = 0;
+}
+
 __mqtt_priv_lib__ void start_topics_(const char *id){
     int ntopics = MQTT_NUM_OF_TOPICS;
 
@@ -293,25 +283,14 @@ __mqtt_priv_lib__ void start_topics_(const char *id){
 }
 
 __mqtt_priv_lib__ int load_broker_file_(char *fbuf, size_t fbuf_sz, const char *fname){
-    char path[64] = { 0 };
-    snprintf(path, sizeof(path) - 1, "/lfs/%s", fname);
+    esp_err_t err = aes128_load_file(fname, fbuf, fbuf_sz);
 
-    FILE *file = fopen(path, "r");
-
-    if(!file){
+    if(err){
+        printf("[MQTT]> Broker file error: %s\n", esp_err_to_name(err));
         return FS_ERROR_OR_FILE_NOT_FOUND;
     }
 
-    size_t rbytes = fread(fbuf, sizeof(char), fbuf_sz - 1, file);
-    fclose(file);
-
-    if(!rbytes){
-        fbuf[0] = '\0';
-        return FILE_EMPTY;
-    }
-
-    fbuf[rbytes] = '\0';
-    return (int)rbytes;
+    return (int)strlen(fbuf);
 }
 
 static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data){

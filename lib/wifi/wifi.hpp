@@ -17,5 +17,7 @@
 
 void wifi_init();
 const char* wifi_generate_device_id();
+bool wifi_config_lock();
+void wifi_config_stop_reconnect();
 
 #endif // __libwifi_wifi_hpp__

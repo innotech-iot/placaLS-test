@@ -7,6 +7,8 @@
 #include "get_time.h"
 #include "IOs.h"
 #include "macros/macros.h"
+#include <stdatomic.h>
+#include "freertos/event_groups.h"
 
 #define WAIT_MACHINE_TIMEOUT 15000
 
@@ -37,6 +39,18 @@ typedef void (*machine_controller_t)(void);
 
 TaskHandle_t was_task_hand = NULL;
 TaskHandle_t dry_task_hand = NULL;
+static atomic_bool stop_requested = false;
+static EventGroupHandle_t stop_events = NULL;
+
+__machine_priv_lib__ bool machine_delay_(int64_t ms){
+    while(ms > 0 && !atomic_load(&stop_requested)){
+        int64_t step = ms > 20 ? 20 : ms;
+        vTaskDelay(pdMS_TO_TICKS(step) ? pdMS_TO_TICKS(step) : 1);
+        ms -= step;
+    }
+
+    return !atomic_load(&stop_requested);
+}
 
 __machine_priv_lib__ void machine_violation_guard(machine_t *machine);
 __machine_priv_lib__ void machine_error_guard(machine_t *machine, bool *already_err);
@@ -50,6 +64,14 @@ __machine_priv_lib__ void deactivate_pumps();
 __machine_priv_lib__ void reset_machine_history(machine_t *machine);
 
 void machines_run(){
+    atomic_store(&stop_requested, false);
+    stop_events = xEventGroupCreate();
+
+    if(!stop_events){
+        atomic_store(&stop_requested, true);
+        return;
+    }
+
     washing_setup();
     dryer_setup();
 
@@ -60,8 +82,19 @@ void machines_run(){
 void machines_finish(){
 #if FIRMWARE_RUN == PROD_FW
 
-    vTaskDelete(was_task_hand);
-    vTaskDelete(dry_task_hand);
+    atomic_store(&stop_requested, true);
+
+    if(stop_events){
+        EventBits_t expected = (was_task_hand ? 1 : 0) | (dry_task_hand ? 2 : 0);
+
+        if(expected){
+            xEventGroupWaitBits(stop_events, expected, pdFALSE, pdTRUE, portMAX_DELAY);
+        }
+    }
+
+    deactivate_pumps();
+    OUT_deactivate(RELAY_WAS);
+    OUT_deactivate(RELAY_DRY);
 
     reset_machine_history(&washing);
     reset_machine_history(&dryer);
@@ -146,7 +179,15 @@ __machine_priv_lib__ void machine_run_task(void *params){
     int64_t time_to_print_machine_status = 0;
 
     __loop__ {
-        __delay__(3000);
+        if(atomic_load(&stop_requested)){
+            xEventGroupSetBits(stop_events, machine->select == MACHINE_WASHING ? 1 : 2);
+            vTaskSuspend(NULL);
+            continue;
+        }
+
+        if(!machine_delay_(3000)){
+            continue;
+        }
 
         if(get_tm_ms() - time_to_print_machine_status >= 5000){
             // machine_print(machine);
@@ -162,7 +203,9 @@ __machine_priv_lib__ void machine_run_task(void *params){
         /** Checks whether the machine has been requested */
         __machine_request_guard__(machine);
 
-        machine_ctrl_fn();
+        if(!atomic_load(&stop_requested)){
+            machine_ctrl_fn();
+        }
     }
 }
 
@@ -238,6 +281,10 @@ __machine_priv_lib__ void activate_stage_pumps(machine_stage_num_t stage_num){
     machine_pumps_t *pumps = &stage->st_pumps;
 
     for(uint8_t i = 0; i < pumps->c; i++){
+        if(atomic_load(&stop_requested)){
+            return;
+        }
+
         machine_pumps_num_t pump = pumps->p[i];
 
         if(pump < MACHINE_PUMP_1 || pump > MACHINE_PUMP_7 || pumps->u[i]){
@@ -245,25 +292,33 @@ __machine_priv_lib__ void activate_stage_pumps(machine_stage_num_t stage_num){
         }
 
         deactivate_pumps();
+
+        if(atomic_load(&stop_requested)){
+            return;
+        }
         mcp_gpio_num_t gpio = machine_pump_to_gpio(pump);
 
         /*
          * LOW = pump ON
          */
         mcp_write(&mcp, gpio, false);
-        int64_t timer = factory_file.conf.machines.washing.pumps.activation_time[i];
+        int64_t timer = factory_file.conf.machines.washing.pumps.activation_time[pump - MACHINE_PUMP_1];
         int64_t duration = timer * pumps->r[i];
 
         if(duration <= 0){
             duration = 1000;
         }
 
-        __delay__(duration);
+        bool completed = machine_delay_(duration);
 
         /*
          * HIGH = pump OFF
          */
         mcp_write(&mcp, gpio, true);
+
+        if(!completed){
+            return;
+        }
         machine_set_pump_used(&washing, stage_num, i);
     }
 }
@@ -297,12 +352,22 @@ __machine_priv_lib__ void insert_coins(machine_t *machine){
     }
 
     for(int i = 0; i < coins; i++){
+        if(atomic_load(&stop_requested)){
+            return;
+        }
+
         OUT_activate(out_num);
-        __delay__(pulse_high);
+        bool completed = machine_delay_(pulse_high);
         OUT_deactivate(out_num);
+
+        if(!completed){
+            return;
+        }
         
         if(machine->select == MACHINE_DRYER && coins > 1){
-            __delay__(pulse_low);
+            if(!machine_delay_(pulse_low)){
+                return;
+            }
         }
     }
 }
@@ -312,18 +377,21 @@ __machine_priv_lib__ bool wait_machine_busy_signal(machine_t *machine){
     int64_t start = get_tm_ms();
 
     while(!IN_is_activated(in_num, machine->software_mode)){
+        if(atomic_load(&stop_requested)){
+            return false;
+        }
         if(get_tm_ms() - start >= WAIT_MACHINE_TIMEOUT){
             return false;
         }
 
-        __delay__(500);
+        machine_delay_(500);
     }
 
     return true;
 }
 
 __machine_priv_lib__ void machine_request_guard(machine_t *machine){
-    if(!machine->history.request.req){
+    if(atomic_load(&stop_requested) || !machine->history.request.req){
         // printf("no request\n");
         return;
     }
@@ -340,7 +408,13 @@ __machine_priv_lib__ void machine_request_guard(machine_t *machine){
 
     insert_coins(machine);
 
-    if(wait_machine_busy_signal(machine)){
+    bool busy = wait_machine_busy_signal(machine);
+
+    if(atomic_load(&stop_requested)){
+        return;
+    }
+
+    if(busy){
         printf("==================sucesso\n\n");
         machine->history.stage_num = MACHINE_STAGE_I;
         __rstmem__(&machine->history.request, sizeof(machine->history.request));
