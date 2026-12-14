@@ -14,6 +14,8 @@ bool broker_configured = false;
 WebServer server(80);
 
 void fac_run_stage_0_setup(){
+    const char *id = wifi_generate_device_id();
+
     printf("factory stage 0\n\n");
     WiFi.mode(WIFI_MODE_AP);
 
@@ -22,10 +24,10 @@ void fac_run_stage_0_setup(){
     IPAddress subnet(255, 255, 255, 0);
 
     WiFi.softAPConfig(ip, gateway, subnet);
-    WiFi.softAP("laundryctrl-14C19F4429B4" /* wifi_generate_device_id() */);
+    WiFi.softAP(id);
 
-    if(MDNS.begin("laundryctrl-14C19F4429B4")){
-        printf("mDNS started: http://laundryctrl-14C19F4429B4.local\n");
+    if(MDNS.begin(id)){
+        printf("mDNS started: http://%s.local\n", id);
     }
 
     else {
