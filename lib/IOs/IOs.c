@@ -4,6 +4,7 @@
 #include "mcp23017.h"
 #include "button.h"
 #include "macros/macros.h"
+#include "sct013.h"
 
 #define __ios_priv_lib__ static inline
 
@@ -96,11 +97,30 @@ void IN_read_task_(void *params){
 }
 
 bool IN_is_activated(int in_num, bool read_software){
-    if(in_num < WASHING_STATE){
-        return !read_software ? hardware_in[in_num].state : software_in[in_num].state;
+    bool activated = false;
+    IN_read_state(in_num, read_software, &activated);
+    return activated;
+}
+
+bool IN_read_state(int in_num, bool read_software, bool *activated){
+    if(!activated || in_num < 0 || in_num >= AINPUTS_PIN_COUNT){
+        return false;
     }
 
-    return software_in[in_num].state;
+    if(in_num < WASHING_STATE){
+        *activated = read_software ? software_in[in_num].state : hardware_in[in_num].state;
+        return true;
+    }
+
+    if(read_software){
+        *activated = software_in[in_num].state;
+        return true;
+    }
+
+    sct013_state_t state = { 0 };
+    bool valid = sct013_get_state(in_num == WASHING_STATE ? SCT013_WASHING : SCT013_DRYER, &state);
+    *activated = !valid || state.active;
+    return valid;
 }
 
 void OUT_activate(int out_num){

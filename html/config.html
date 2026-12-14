@@ -53,12 +53,12 @@ for(let i = 0; i < 4; i++){
 for(const [machine, label] of [['washing', 'Lavagem'], ['dryer', 'Secagem']]){
     const card = document.createElement('div');
     card.className = 'machine';
-    card.innerHTML = `<h3>${label}</h3><div class="grid">${numeric(`${machine}-operating`, 'Em operação')}${numeric(`${machine}-idle`, 'Em repouso')}</div>`;
+    card.innerHTML = `<h3>${label}</h3><div class="grid">${numeric(`${machine}-operating`, 'Em operação', 'mA')}${numeric(`${machine}-idle`, 'Em repouso', 'mA')}</div>`;
     $('currents').append(card);
 }
 const note = document.createElement('p');
 note.className = 'hint';
-note.textContent = 'Os valores usam a mesma escala da configuração de fábrica.';
+note.textContent = 'RMS current in mA. Operating current must exceed idle current.';
 $('currents').append(note);
 for(let i = 0; i < 7; i++) $('timers').insertAdjacentHTML('beforeend', numeric(`timer-${i}`, `Bomba ${i + 1}`, 'ms'));
 

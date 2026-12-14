@@ -158,6 +158,10 @@ int main(){
     assert(config_settings_parse(invalid.as<JsonVariantConst>(),&conf,&changed));
     invalid.set(doc); invalid["current"]["dryer"]["idle"]=1.5;
     assert(config_settings_parse(invalid.as<JsonVariantConst>(),&conf,&changed));
+    invalid.set(doc); invalid["current"]["dryer"]["idle"]=678;
+    assert(config_settings_parse(invalid.as<JsonVariantConst>(),&conf,&changed));
+    invalid.set(doc); invalid["current"]["dryer"]["operating"]=1;
+    assert(config_settings_parse(invalid.as<JsonVariantConst>(),&conf,&changed));
     invalid.set(doc); invalid["timers"][0]=UINT64_C(4294967296);
     assert(config_settings_parse(invalid.as<JsonVariantConst>(),&conf,&changed));
     invalid.set(doc); invalid["wifi"][0]["ssid"]=std::string(33,'a');

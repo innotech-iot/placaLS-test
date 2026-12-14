@@ -96,6 +96,10 @@ const char *config_settings_parse(JsonVariantConst json, const factory_conf_t *c
 
         currents[i]->operating = machine["operating"].as<uint32_t>();
         currents[i]->idle = machine["idle"].as<uint32_t>();
+
+        if(currents[i]->operating <= currents[i]->idle){
+            return "Operating current must exceed idle current (mA).";
+        }
     }
 
     for(int i = 0; i < MAX_PUMP; i++){

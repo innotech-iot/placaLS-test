@@ -52,6 +52,8 @@ extern "C" {
 
 void IOs_start();
 bool IN_is_activated(int in_num, bool read_software);
+/* Return validity and copy the active state from the same measurement. */
+bool IN_read_state(int in_num, bool read_software, bool *activated);
 
 void OUT_activate(int out_num);
 void OUT_deactivate(int out_num);

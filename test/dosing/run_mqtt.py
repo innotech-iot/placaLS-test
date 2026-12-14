@@ -42,6 +42,8 @@ using std::isfinite;
 machine_t washing = {}, dryer = {};
 static dosing_state_t dosing_state;
 static bool dosing_available;
+static bool physical_free = true;
+static bool storage_fails;
 static int requests, published_topic, action_result;
 static std::string published;
 char tx_buf[4096], report_buf[4096];
@@ -58,9 +60,15 @@ static bool IN_is_activated(int pin, bool software){ return false; }
 static bool mcp_read_gpiox_state(int *device, int pin){ return true; }
 static unsigned clock_now(){ return 123456; }
 bool dosing_get_state(dosing_state_t *state){ *state = dosing_state; return dosing_available; }
+bool machine_is_free(machine_t *machine){ return physical_free; }
 machine_bool_t machine_get_request_from_history(machine_select_t select){ return (select == MACHINE_WASHING ? washing : dryer).history.request.req; }
 machine_err_t machine_set_request(machine_select_t select, machine_request_t *req){
     requests++; (select == MACHINE_WASHING ? washing : dryer).history.request = *req; return MACHINE_OK;
+}
+machine_err_t machine_submit_request(machine_t *machine,machine_request_t *req,const machine_stage_t *stages){
+    if(storage_fails) return MACHINE_ERR_SAVE_HISTORY;
+    if(stages) memcpy(machine->history.stage,stages,sizeof(machine->history.stage));
+    return machine_set_request(machine->select,req);
 }
 static int mqtt_publish(char *data, int topic){
     published = data;
@@ -109,6 +117,15 @@ int main(){
     dosing_state.report_valid = true; dosing_state.online = false;
     action(dry, -10); action(wash, -10); /* Stale reports cannot authorize. */
     dosing_state.online = true;
+    washing.history.locked = true; action(wash, -6);
+    washing.history.locked = false;
+    washing.history.state = MACHINE_ERROR; action(wash, -3);
+    washing.history.state = MACHINE_FREE;
+    physical_free = false;
+    action(dry, -3); action(wash, -3);
+    physical_free = true;
+    storage_fails = true; action(dry, -7); action(wash, -7);
+    storage_fails = false;
     action(dry, 0); assert(dryer.history.request.coins == 3);
     action(wash, 0); assert(washing.history.stage[0].st_pumps.r[0] == 2);
     action(dry, -4);

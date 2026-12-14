@@ -7,6 +7,8 @@
 #include "macros/macros.h"
 
 #include "aes128.h"
+#include "check_broker_file.h"
+#include "mbedtls/platform_util.h"
 #include "fw_run.h"
 
 #if FIRMWARE_RUN == FAC_FW
@@ -40,6 +42,8 @@ esp_mqtt_client_handle_t mqtt = NULL;
 
 char topic_buf[128] = __empty_mem__;
 char data_buf[MQTT_BUFFER_SIZE + 1] = __empty_mem__;
+static size_t data_received = 0;
+static size_t data_expected = 0;
 
 /** ---------------------------------- Publish topics ---------------------------------- */
 char topic_action_res[TOPIC_NAME_LEN("action/res")]                          = __empty_mem__;
@@ -130,7 +134,29 @@ __mqtt_priv_lib__ void start_topics_(const char *id);
 __mqtt_priv_lib__ int load_broker_file_(char *fbuf, size_t fbuf_sz, const char *fname);
 static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data);
 
+#ifdef FACTORY_MODE
+__mqtt_priv_lib__ bool load_embedded_document_(char *buffer, size_t size, const uint8_t *start, const uint8_t *end){
+    size_t len = (size_t)(end - start);
+
+    if(len && !start[len - 1]){
+        len--;
+    }
+
+    if(!len || len >= size || memchr(start, '\0', len)){
+        return false;
+    }
+
+    memcpy(buffer, start, len);
+    buffer[len] = '\0';
+    return true;
+}
+#endif
+
 esp_err_t mqtt_connection(mqtt_conn_t *conn){
+    if(!conn || !conn->uri || !conn->client_id){
+        return ESP_ERR_INVALID_ARG;
+    }
+
     if(mqtt){
         return ESP_OK;
     }
@@ -143,13 +169,19 @@ esp_err_t mqtt_connection(mqtt_conn_t *conn){
     bool tls_enable = conn->ca_path != NULL;
 #endif
 
-#ifndef FACTORY_MODE
-
     static char ca[MQTT_BROKER_FILES_SZ] = "", 
     cert[MQTT_BROKER_FILES_SZ]           = "", 
     pkey[MQTT_BROKER_FILES_SZ]           = "";
 
+    mbedtls_platform_zeroize(pkey, sizeof(pkey));
+
+#ifndef FACTORY_MODE
+
     if(tls_enable){
+        if(!conn->cert_path || !conn->pkey_path){
+            return ESP_ERR_INVALID_ARG;
+        }
+
         if(load_broker_file_(ca, MQTT_BROKER_FILES_SZ, conn->ca_path) <= 0){
             return ESP_ERR_NOT_FOUND;
         }
@@ -163,40 +195,35 @@ esp_err_t mqtt_connection(mqtt_conn_t *conn){
         }
     }
 
-    size_t ca_len = strlen(ca) + 1;
-    size_t cert_len = strlen(cert) + 1;
-    size_t pkey_len = strlen(pkey) + 1;
-
 #else
 
-    const char *ca = (const char*)ca_pem_start;
-    const char *cert = (const char*)esp_test_01_pem_start;
-    const char *pkey = (const char*)esp_test_01_key_start;
+    /* embed_files stores exact bytes, without a guaranteed NUL terminator. */
+    if(!load_embedded_document_(ca, sizeof(ca), ca_pem_start, ca_pem_end) ||
+       !load_embedded_document_(cert, sizeof(cert), esp_test_01_pem_start, esp_test_01_pem_end) ||
+       !load_embedded_document_(pkey, sizeof(pkey), esp_test_01_key_start, esp_test_01_key_end)){
+        mbedtls_platform_zeroize(pkey, sizeof(pkey));
+        return ESP_ERR_INVALID_SIZE;
+    }
     
 #endif
+
+    if(tls_enable && (!is_valid_certificate(ca) || !is_valid_certificate(cert) ||
+       !is_valid_private_key(pkey) || !is_valid_certificate_key_pair(cert, pkey))){
+        printf("[MQTT]> Invalid TLS credentials\n");
+        mbedtls_platform_zeroize(pkey, sizeof(pkey));
+        return ESP_ERR_INVALID_RESPONSE;
+    }
 
     esp_mqtt_client_config_t conf = { 0 };
     conf.broker.address.uri = conn->uri;
 
     if(tls_enable){
         conf.broker.verification.certificate = ca;
-#ifdef FACTORY_MODE
-        conf.broker.verification.certificate_len = 0;
-#else
-        conf.broker.verification.certificate_len = ca_len;
-#endif
+        conf.broker.verification.certificate_len = strlen(ca) + 1;
         conf.credentials.authentication.certificate = cert;
-#ifdef FACTORY_MODE
-        conf.credentials.authentication.certificate_len = 0;
-#else
-        conf.credentials.authentication.certificate_len = cert_len;
-#endif
+        conf.credentials.authentication.certificate_len = strlen(cert) + 1;
         conf.credentials.authentication.key = pkey;
-#ifdef FACTORY_MODE
-        conf.credentials.authentication.key_len = 0;
-#else
-        conf.credentials.authentication.key_len = pkey_len;
-#endif
+        conf.credentials.authentication.key_len = strlen(pkey) + 1;
     }
 
     conf.credentials.client_id = conn->client_id;
@@ -315,16 +342,55 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
         case MQTT_EVENT_DISCONNECTED:
             printf("[MQTT]> Disconnected\n");
             connected = 0;
+            data_received = 0;
+            data_expected = 0;
             break;
 
         case MQTT_EVENT_DATA:
-            memcpy(topic_buf, event->topic, event->topic_len);
-            topic_buf[event->topic_len] = '\0';
+            if(event->current_data_offset < 0 || event->data_len <= 0 || !event->data ||
+               event->total_data_len <= 0 || event->total_data_len > MQTT_BUFFER_SIZE){
+                data_received = 0;
+                data_expected = 0;
+                break;
+            }
 
-            memcpy(data_buf, event->data, event->data_len);
-            data_buf[event->data_len] = '\0';
+            if(!event->current_data_offset){
+                data_received = 0;
+                data_expected = 0;
 
-            mqtt_callback(topic_buf, data_buf);
+                if(!event->topic || event->topic_len <= 0 || (size_t)event->topic_len >= sizeof(topic_buf)){
+                    break;
+                }
+
+                memcpy(topic_buf, event->topic, event->topic_len);
+                topic_buf[event->topic_len] = '\0';
+                data_expected = event->total_data_len;
+            }
+
+            if(data_expected != (size_t)event->total_data_len ||
+               data_received != (size_t)event->current_data_offset ||
+               (size_t)event->data_len > data_expected - data_received){
+                data_received = 0;
+                data_expected = 0;
+                break;
+            }
+
+            memcpy(data_buf + data_received, event->data, event->data_len);
+            data_received += event->data_len;
+
+            if(data_received != data_expected){
+                break;
+            }
+
+            data_buf[data_received] = '\0';
+            bool embedded_nul = memchr(data_buf, '\0', data_received) != NULL;
+            data_received = 0;
+            data_expected = 0;
+
+            if(!embedded_nul){
+                mqtt_callback(topic_buf, data_buf);
+            }
+
             break;
 
         case MQTT_EVENT_ERROR:

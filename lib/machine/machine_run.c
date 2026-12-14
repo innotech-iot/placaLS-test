@@ -6,6 +6,7 @@
 #include "fw_run.h"
 #include "get_time.h"
 #include "IOs.h"
+#include "dosing.h"
 #include "macros/macros.h"
 #include <stdatomic.h>
 #include "freertos/event_groups.h"
@@ -16,6 +17,7 @@
     machine_violation_guard(machine);           \
                                                 \
     if(machine_is_locked(machine)){             \
+        machine_request_guard(machine);         \
         continue;                               \
     }
 
@@ -62,6 +64,71 @@ __machine_priv_lib__ void dryer_controller();
 
 __machine_priv_lib__ void deactivate_pumps();
 __machine_priv_lib__ void reset_machine_history(machine_t *machine);
+
+__machine_priv_lib__ bool machines_have_error_(){
+    return washing.history.state == MACHINE_ERROR || dryer.history.state == MACHINE_ERROR ||
+           washing.err != MACHINE_SYS_OK || dryer.err != MACHINE_SYS_OK;
+}
+
+__machine_priv_lib__ void stop_outputs_(){
+    deactivate_pumps();
+    OUT_deactivate(RELAY_WAS);
+    OUT_deactivate(RELAY_DRY);
+}
+
+__machine_priv_lib__ bool dosing_ready_(){
+    dosing_state_t state = { 0 };
+    return dosing_get_state(&state) && state.paired && state.report_valid && state.online;
+}
+
+/* Long output pulses must observe faults as well as maintenance requests. */
+__machine_priv_lib__ bool machine_operation_delay_(machine_t *machine, int64_t ms){
+    for(;;){
+        if(atomic_load(&stop_requested) || machines_have_error_()){
+            stop_outputs_();
+            return false;
+        }
+
+        machine_violation_guard(machine);
+
+        if(machine_is_locked(machine)){
+            stop_outputs_();
+            return false;
+        }
+
+        if(!dosing_ready_()){
+            machine->err = MACHINE_DOSING_ERR;
+            stop_outputs_();
+            machine_set_state(machine, MACHINE_ERROR);
+            return false;
+        }
+
+        if(machine->history.state == MACHINE_BUSY){
+            bool active = false;
+            int input = machine->select == MACHINE_WASHING ? WASHING_STATE : DRYER_STATE;
+
+            if(!IN_read_state(input, false, &active) || !active){
+                machine->err = MACHINE_CURRENT_ERR;
+                stop_outputs_();
+                machine_set_state(machine, MACHINE_ERROR);
+                return false;
+            }
+        }
+
+        if(ms <= 0){
+            return true;
+        }
+
+        int64_t step = ms > 20 ? 20 : ms;
+
+        if(!machine_delay_(step)){
+            stop_outputs_();
+            return false;
+        }
+
+        ms -= step;
+    }
+}
 
 void machines_run(){
     atomic_store(&stop_requested, false);
@@ -194,11 +261,24 @@ __machine_priv_lib__ void machine_run_task(void *params){
             time_to_print_machine_status = get_tm_ms();
         }
 
+        /** Machine's state is ERROR */
+        __machine_error_guard__(machine);
+
         /** If the machine's dongle is not detected, mark the machine as tampered with */
         __machine_violation_guard__(machine);
 
-        /** Machine's state is ERROR */
-        __machine_error_guard__(machine);
+        if(machines_have_error_()){
+            stop_outputs_();
+            continue;
+        }
+
+        if(!machine_verify_boot(machine)){
+            if(__machine_is_washing__()){
+                deactivate_pumps();
+            }
+
+            continue;
+        }
 
         /** Checks whether the machine has been requested */
         __machine_request_guard__(machine);
@@ -213,17 +293,26 @@ __machine_priv_lib__ void machine_violation_guard(machine_t *machine){
     digital_inputs_num_t in_num = __machine_is_washing__() ? DONGLE_WAS : DONGLE_DRY;
 
     if(!IN_is_activated(in_num, machine->software_mode) && !machine_is_locked(machine)){
-        machine_set_locked(machine, true);
+        OUT_deactivate(__machine_is_washing__() ? RELAY_WAS : RELAY_DRY);
 
         if(__machine_is_washing__()){
             deactivate_pumps();
         }
 
+        machine_set_locked(machine, true);
         mqtt_monitor_request_status_update();
     }
 }
 
 __machine_priv_lib__ void machine_error_guard(machine_t *machine, bool *already_err){
+    if(machine->err != MACHINE_SYS_OK){
+        machine->history.state = MACHINE_ERROR;
+    }
+
+    if(machines_have_error_()){
+        stop_outputs_();
+    }
+
     if(machine->history.state != MACHINE_ERROR){
         *already_err = false;
         return;
@@ -236,9 +325,20 @@ __machine_priv_lib__ void machine_error_guard(machine_t *machine, bool *already_
 }
 
 __machine_priv_lib__ void deactivate_pumps(){
+    bool failed = false;
+
     for(int i = 0; i < 7; i++){
-        mcp_write(&mcp, (mcp_gpio_num_t)i, true);
+        if(!mcp_write(&mcp, (mcp_gpio_num_t)i, true)){
+            failed = true;
+        }
         __delay__(10);
+    }
+
+    if(failed && washing.err == MACHINE_SYS_OK){
+        washing.err = MACHINE_IO_ERR;
+        OUT_deactivate(RELAY_WAS);
+        OUT_deactivate(RELAY_DRY);
+        machine_set_state(&washing, MACHINE_ERROR);
     }
 }
 
@@ -277,6 +377,15 @@ __machine_priv_lib__ void activate_stage_pumps(machine_stage_num_t stage_num){
         return;
     }
 
+    bool active = false;
+
+    if(atomic_load(&stop_requested) || machines_have_error_() || washing.history.state != MACHINE_BUSY ||
+       washing.history.locked || !machine_verify_boot(&washing) || !dosing_ready_() ||
+       !IN_read_state(WASHING_STATE, false, &active) || !active){
+        deactivate_pumps();
+        return;
+    }
+
     machine_stage_t *stage = &washing.history.stage[stage_num - MACHINE_STAGE_1];
     machine_pumps_t *pumps = &stage->st_pumps;
 
@@ -298,10 +407,20 @@ __machine_priv_lib__ void activate_stage_pumps(machine_stage_num_t stage_num){
         }
         mcp_gpio_num_t gpio = machine_pump_to_gpio(pump);
 
+        if(!machine_operation_delay_(&washing, 0)){
+            return;
+        }
+
         /*
          * LOW = pump ON
          */
-        mcp_write(&mcp, gpio, false);
+        if(!mcp_write(&mcp, gpio, false)){
+            washing.err = MACHINE_IO_ERR;
+            stop_outputs_();
+            machine_set_state(&washing, MACHINE_ERROR);
+            return;
+        }
+
         int64_t timer = factory_file.conf.machines.washing.pumps.activation_time[pump - MACHINE_PUMP_1];
         int64_t duration = timer * pumps->r[i];
 
@@ -309,21 +428,30 @@ __machine_priv_lib__ void activate_stage_pumps(machine_stage_num_t stage_num){
             duration = 1000;
         }
 
-        bool completed = machine_delay_(duration);
+        bool completed = machine_operation_delay_(&washing, duration);
 
         /*
          * HIGH = pump OFF
          */
-        mcp_write(&mcp, gpio, true);
+        if(!mcp_write(&mcp, gpio, true)){
+            washing.err = MACHINE_IO_ERR;
+            stop_outputs_();
+            machine_set_state(&washing, MACHINE_ERROR);
+            return;
+        }
 
         if(!completed){
             return;
         }
-        machine_set_pump_used(&washing, stage_num, i);
+
+        if(machine_set_pump_used(&washing, stage_num, i) != MACHINE_OK){
+            stop_outputs_();
+            return;
+        }
     }
 }
 
-__machine_priv_lib__ void insert_coins(machine_t *machine){
+__machine_priv_lib__ bool insert_coins(machine_t *machine){
     int out_num = machine->select == MACHINE_WASHING ? RELAY_WAS : RELAY_DRY;
     uint8_t coins = machine->history.request.coins;
 
@@ -353,31 +481,38 @@ __machine_priv_lib__ void insert_coins(machine_t *machine){
 
     for(int i = 0; i < coins; i++){
         if(atomic_load(&stop_requested)){
-            return;
+            return false;
+        }
+
+        if(!machine_operation_delay_(machine, 0)){
+            return false;
         }
 
         OUT_activate(out_num);
-        bool completed = machine_delay_(pulse_high);
+        bool completed = machine_operation_delay_(machine, pulse_high);
         OUT_deactivate(out_num);
 
         if(!completed){
-            return;
+            return false;
         }
         
         if(machine->select == MACHINE_DRYER && coins > 1){
-            if(!machine_delay_(pulse_low)){
-                return;
+            if(!machine_operation_delay_(machine, pulse_low)){
+                return false;
             }
         }
     }
+
+    return true;
 }
 
 __machine_priv_lib__ bool wait_machine_busy_signal(machine_t *machine){
     int in_num = machine->select == MACHINE_WASHING ? WASHING_STATE : DRYER_STATE;
     int64_t start = get_tm_ms();
+    bool active = false;
 
-    while(!IN_is_activated(in_num, machine->software_mode)){
-        if(atomic_load(&stop_requested)){
+    while(!IN_read_state(in_num, machine->software_mode, &active) || !active){
+        if(atomic_load(&stop_requested) || machines_have_error_() || machine_is_locked(machine)){
             return false;
         }
         if(get_tm_ms() - start >= WAIT_MACHINE_TIMEOUT){
@@ -398,30 +533,53 @@ __machine_priv_lib__ void machine_request_guard(machine_t *machine){
 
     machine_request_t rst_req = { 0 };
 
-    if(machine->history.state != MACHINE_FREE){
+    int result = 0;
+    dosing_state_t dosing = { 0 };
+
+    if(machine->history.locked){
+        result = -6;
+    }
+    else if(machine->history.state != MACHINE_FREE || machines_have_error_() || !machine_is_free(machine)){
+        result = -3;
+    }
+    else if(!dosing_get_state(&dosing) || !dosing.paired){
+        result = -9;
+    }
+    else if(!dosing.report_valid || !dosing.online){
+        result = -10;
+    }
+
+    if(result){
         machine_set_request(machine->select, &rst_req);
-        printf("==========machine no free\n");
-        char tx_buf[] = "{'result': -3}";
+        char tx_buf[32] = { 0 };
+        snprintf(tx_buf, sizeof(tx_buf), "{'result': %d}", result);
         mqtt_publish(tx_buf, MQTT_ACTION_RES_TOPIC);
         return;
     }
 
-    insert_coins(machine);
+    /* Keep the pending flag until BUSY is saved, rejecting concurrent commands. */
+    if(!insert_coins(machine)){
+        return;
+    }
 
     bool busy = wait_machine_busy_signal(machine);
 
-    if(atomic_load(&stop_requested)){
+    if(atomic_load(&stop_requested) || machines_have_error_()){
+        stop_outputs_();
         return;
     }
 
     if(busy){
         printf("==================sucesso\n\n");
         machine->history.stage_num = MACHINE_STAGE_I;
-        __rstmem__(&machine->history.request, sizeof(machine->history.request));
+
+        if(machine_set_state(machine, MACHINE_BUSY) != MACHINE_OK){
+            stop_outputs_();
+            return;
+        }
 
         char tx_buf[] = "{'result': 0}";
         mqtt_publish(tx_buf, MQTT_ACTION_RES_TOPIC);
-        machine_set_state(machine, MACHINE_BUSY);
 
         __delay__(200);
         mqtt_monitor_request_status_update();
@@ -438,6 +596,11 @@ __machine_priv_lib__ void machine_request_guard(machine_t *machine){
 __machine_priv_lib__ void washing_controller(){
     static machine_stage_num_t last_stage;
     static bool initialized = false;
+
+    if(!machine_verify_boot(&washing) || machines_have_error_()){
+        stop_outputs_();
+        return;
+    }
 
     // printf("\n\nrunning washing_controller\n\n");
 
@@ -471,7 +634,6 @@ __machine_priv_lib__ void washing_controller(){
     }
 
     uint8_t number_of_stages_on = num_of_activates_stages(stages);
-
     printf("\n\nnumber_of_stages_on: %d\n\n", number_of_stages_on);
 
     if(number_of_stages_on > 1){
@@ -489,7 +651,10 @@ __machine_priv_lib__ void washing_controller(){
 
     else {
         printf("\n\ncurr_stage != last_stage\n\n");
-        machine_set_stage(&washing, curr_stage);
+        if(machine_set_stage(&washing, curr_stage) != MACHINE_OK){
+            stop_outputs_();
+            return;
+        }
         activate_stage_pumps(curr_stage);
         last_stage = curr_stage;
 
@@ -507,6 +672,14 @@ __machine_priv_lib__ void washing_controller(){
 }
 
 __machine_priv_lib__ void dryer_controller(){
+    if(machines_have_error_()){
+        stop_outputs_();
+        return;
+    }
+
+    if(!machine_verify_boot(&dryer)){
+        return;
+    }
     printf("\n\nrunning dryer_controller\n\n");
 
     if(dryer.history.state != MACHINE_BUSY){

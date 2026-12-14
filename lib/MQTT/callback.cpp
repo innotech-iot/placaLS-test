@@ -6,6 +6,8 @@
 
 #include "mqtt.h"
 #include "aes128.h"
+#include "check_broker_file.h"
+#include "mbedtls/platform_util.h"
 #include "dosing.h"
 #include "config_portal.h"
 #include "machine.h"
@@ -60,7 +62,7 @@ char tx_buf[4096] = { 0 };
 
 extern "C" void mqtt_callback(const char *topic, char *data){
 #define __topic_is__(topic_id) \
-    (!strncmp(topic, all_topics[topic_id + MQTT_NUM_OF_PUB_TOPICS].topic_buf, strlen(all_topics[topic_id].topic_buf)))
+    (!strcmp(topic, all_topics[topic_id + MQTT_NUM_OF_PUB_TOPICS].topic_buf))
 
     printf("[MQTT::CB]> Topic: %s\n", topic);
 
@@ -117,10 +119,13 @@ extern "C" void mqtt_callback(const char *topic, char *data){
 
 #endif
 
+/* Production operation always uses the physical inputs. */
+#if FIRMWARE_RUN == FAC_FW
     if(__topic_is__(MQTT_SET_SOFTWARE_MODE)){
         set_software_mode(data);
         return;
     }
+#endif
 
     if(__topic_is__(MQTT_TIMESTAMP_RES_TOPIC)){
         timestamp_topic(data);
@@ -135,6 +140,7 @@ extern "C" void mqtt_callback(const char *topic, char *data){
         update_topic(data);
     }
 
+#if FIRMWARE_RUN == FAC_FW
     if(__topic_is__(MQTT_SET_MACHINE_STATE_TOPIC)){
         JsonDocument json;
         DeserializationError error = deserializeJson(json, data);
@@ -151,6 +157,7 @@ extern "C" void mqtt_callback(const char *topic, char *data){
         software_in[DRYER_STATE].state = json["s"].as<int>();
         return;
     }
+#endif
 
 #undef __topic_is__
 }
@@ -162,6 +169,8 @@ __callback_priv_lib__ void action_req_topic_(char *data){
         INVALID_COMMAND            = -2,
         MACHINE_IS_BUSY            = -3,
         MACHINE_ALREADY_REQUESTED  = -4,
+        MACHINE_IS_LOCKED          = -6,
+        MACHINE_STORAGE_ERROR      = -7,
         DOSING_NOT_CONFIGURED      = -9,
         DOSING_NOT_RESPONDING      = -10,
     } result_t_;
@@ -197,7 +206,14 @@ __callback_priv_lib__ void action_req_topic_(char *data){
 
     machine_t *machine = machine_select == CB_SEL_WASHING ? &washing : &dryer;
 
-    if(machine->history.state == MACHINE_BUSY){
+    if(machine->history.locked){
+        publish_tx_buf_to_action_topic_((int)MACHINE_IS_LOCKED);
+        return;
+    }
+
+    if(machine->history.state != MACHINE_FREE || machine->err != MACHINE_SYS_OK ||
+       washing.history.state == MACHINE_ERROR || dryer.history.state == MACHINE_ERROR ||
+       washing.err != MACHINE_SYS_OK || dryer.err != MACHINE_SYS_OK || !machine_is_free(machine)){
         publish_tx_buf_to_action_topic_((int)MACHINE_IS_BUSY);
         return;
     }
@@ -208,6 +224,7 @@ __callback_priv_lib__ void action_req_topic_(char *data){
     }
 
     uint8_t coins = 1;
+    machine_stage_t req_stages[NUM_OF_STAGES] = {};
     JsonVariant coins_item = json["coins"];
 
     if(machine_select == CB_SEL_DRYER){
@@ -240,9 +257,6 @@ __callback_priv_lib__ void action_req_topic_(char *data){
             publish_tx_buf_to_action_topic_((int)INVALID_COMMAND);
             return;
         }
-
-        machine_stage_t req_stages[NUM_OF_STAGES];
-        __rstmem__(req_stages, sizeof(req_stages));
 
         for(size_t stage_index = 0; stage_index < NUM_OF_STAGES; stage_index++){
             JsonVariant stage_item = stages[stage_index];
@@ -349,12 +363,6 @@ __callback_priv_lib__ void action_req_topic_(char *data){
                 sizeof(num_of_re)
             );
         }
-
-        memcpy(
-            machine->history.stage,
-            req_stages,
-            sizeof(req_stages)
-        );
     }
 
     machine_request_t req = {
@@ -362,8 +370,14 @@ __callback_priv_lib__ void action_req_topic_(char *data){
         .coins = coins
     };
 
+    machine_err_t err = machine_submit_request(machine, &req, machine_select == CB_SEL_WASHING ? req_stages : NULL);
+
+    if(err != MACHINE_OK){
+        publish_tx_buf_to_action_topic_(err == MACHINE_ERR_INVALID_STATE ? (int)MACHINE_IS_BUSY : (int)MACHINE_STORAGE_ERROR);
+        return;
+    }
+
     publish_tx_buf_to_action_topic_((int)OK);
-    machine_set_request(machine->select, &req);
 }
 
 __callback_priv_lib__ void log_req_topic_(const char *data){
@@ -461,45 +475,54 @@ __callback_priv_lib__ void config_current_topic(const char *data){
         return;
     }
 
-    JsonVariant washing = json["washing"];
+    const char *names[] = { "washing", "dryer" };
+    current_t candidate[2] = {};
+    bool supplied[2] = { false, false };
 
-    if(!washing.isNull() && washing.is<JsonObject>()){
-        if(!washing["operating"].isNull() && washing["operating"].is<int>()){
-            if(!washing["idle"].isNull() && washing["idle"].is<int>()){
-                factory_file.conf.machines.washing.current_conf.operating = washing["operating"].as<int>();
-                factory_file.conf.machines.washing.current_conf.idle = washing["idle"].as<int>();
-
-#if FIRMWARE_RUN == FAC_FW
-                washing_current_configured = true;
-#endif
-            }
+    for(int i = 0; i < 2; i++){
+        if(json[names[i]].isNull()){
+            continue;
         }
-    }
 
-    JsonVariant dryer = json["dryer"];
+        JsonVariant machine = json[names[i]];
 
-    if(!dryer.isNull() && dryer.is<JsonObject>()){
-        if(!dryer["operating"].isNull() && dryer["operating"].is<int>()){
-            if(!dryer["idle"].isNull() && dryer["idle"].is<int>()){
-                factory_file.conf.machines.dryer.current_conf.operating = dryer["operating"].as<int>();
-                factory_file.conf.machines.dryer.current_conf.idle = dryer["idle"].as<int>();
-
-#if FIRMWARE_RUN == FAC_FW
-                dryer_current_configured = true;
-#endif
-            }
+        if(!machine.is<JsonObject>() || !machine["operating"].is<uint32_t>() ||
+           !machine["idle"].is<uint32_t>()){
+            mqtt_publish("{'result': 0}", MQTT_CONFIG_CURRENT_RES_TOPIC);
+            return;
         }
+
+        candidate[i].operating = machine["operating"].as<uint32_t>();
+        candidate[i].idle = machine["idle"].as<uint32_t>();
+
+        if(candidate[i].operating <= candidate[i].idle){
+            mqtt_publish("{'result': 0}", MQTT_CONFIG_CURRENT_RES_TOPIC);
+            return;
+        }
+
+        supplied[i] = true;
     }
 
-#if FIRMWARE_RUN == FAC_FW
-    if(washing_current_configured || dryer_current_configured){
-        mqtt_publish("{'result': 1}", MQTT_CONFIG_CURRENT_RES_TOPIC);
-    }
-
-    else {
+    if(!supplied[0] && !supplied[1]){
         mqtt_publish("{'result': 0}", MQTT_CONFIG_CURRENT_RES_TOPIC);
+        return;
     }
+
+    if(supplied[0]){
+        factory_file.conf.machines.washing.current_conf = candidate[0];
+#if FIRMWARE_RUN == FAC_FW
+        washing_current_configured = true;
 #endif
+    }
+
+    if(supplied[1]){
+        factory_file.conf.machines.dryer.current_conf = candidate[1];
+#if FIRMWARE_RUN == FAC_FW
+        dryer_current_configured = true;
+#endif
+    }
+
+    mqtt_publish("{'result': 1}", MQTT_CONFIG_CURRENT_RES_TOPIC);
 }
 
 __callback_priv_lib__ void config_pulse_topic(const char *data){
@@ -575,7 +598,10 @@ __callback_priv_lib__ void config_confirm_topic(const char *data){
 }
 
 __callback_priv_lib__ void broker_recv_doc(const char *data, int doc){
-    printf("broker\n\n");
+    if(doc < 0 || doc > 2){
+        return;
+    }
+
     static const char *docs[] = { "ca.pem", "certificate.pem", "private.key" };
     bool *flags[] = { &ca_recv, &cert_recv, &key_recv };
     bool *flag = flags[doc];
@@ -595,23 +621,55 @@ __callback_priv_lib__ void broker_recv_doc(const char *data, int doc){
         return;
     }
 
-    const char *file_data = json["document"];
+    JsonVariant document = json["document"];
 
-    if(!file_data){
-        printf("ret 2\n");
+    if(!document.is<const char*>()){
         return;
     }
 
-    char path[64];
+    JsonString value = document.as<JsonString>();
+    const char *file_data = value.c_str();
+    size_t len = value.size();
+
+    if(!len || len >= AES128_DOCUMENT_SZ || strlen(file_data) != len ||
+       (doc == 2 ? !is_valid_private_key(file_data) : !is_valid_certificate(file_data))){
+        printf("[MQTT]> Invalid broker document\n");
+        return;
+    }
+
+    /* The counterpart may arrive first; require a matching pair when both exist. */
+    if((doc == 1 && key_recv) || (doc == 2 && cert_recv)){
+        static char counterpart[AES128_DOCUMENT_SZ] = { 0 };
+        const char *other_path = doc == 1 ? "/lfs/broker/private.key" : "/lfs/broker/certificate.pem";
+        esp_err_t err = aes128_load_file(other_path, counterpart, sizeof(counterpart));
+        bool matches = !err && (doc == 1 ? is_valid_certificate_key_pair(file_data, counterpart) :
+                                                         is_valid_certificate_key_pair(counterpart, file_data));
+        mbedtls_platform_zeroize(counterpart, sizeof(counterpart));
+
+        if(err){
+            *(doc == 1 ? &key_recv : &cert_recv) = false;
+        }
+
+        if(!matches){
+            printf("[MQTT]> Broker certificate/key pair rejected\n");
+            return;
+        }
+    }
+
+    char path[64] = { 0 };
+    char temp_path[64] = { 0 };
     snprintf(path, sizeof(path), "/lfs/broker/%s", docs[doc]);
+    snprintf(temp_path, sizeof(temp_path), "/lfs/broker/%s.tmp", docs[doc]);
 
     if(mkdir("/lfs/broker", 0777) != 0 && errno != EEXIST){
         return;
     }
 
-    esp_err_t err = aes128_save_file(path, file_data, strlen(file_data));
+    esp_err_t err = aes128_save_file(temp_path, file_data, len);
 
-    if(err){
+    if(err || rename(temp_path, path)){
+        remove(temp_path);
+        err = err ? err : ESP_FAIL;
         printf("[MQTT]> Broker file save error: %s\n", esp_err_to_name(err));
         return;
     }

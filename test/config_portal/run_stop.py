@@ -27,6 +27,7 @@ typedef void (*TaskFunction_t)(void *);
 typedef enum {STAGE_1,STAGE_2,STAGE_3,STAGE_4,DONGLE_WAS,DONGLE_DRY,NET_BUTTON,WASHING_STATE,DRYER_STATE} digital_inputs_num_t;
 enum {RELAY_WAS,RELAY_DRY};
 bool IN_is_activated(int,bool);
+bool IN_read_state(int,bool,bool *);
 void OUT_activate(int);
 void OUT_deactivate(int);
 void vTaskDelay(unsigned);
@@ -52,6 +53,7 @@ factory_file_t factory_file = {0};
 machine_t washing = {0}, dryer = {0};
 mcp23017_t mcp = {0};
 static bool outputs[7], relays[2], stop_on_delay, button_mode, button_pressed;
+static bool current_active, current_valid = true;
 static unsigned pump_on, used, high_ms, wait_bits, opened;
 static int64_t now;
 static jmp_buf done;
@@ -72,7 +74,13 @@ EventGroupHandle_t xEventGroupCreate(void){ return (void*)1; }
 EventBits_t xEventGroupSetBits(EventGroupHandle_t group,EventBits_t bits){ return bits; }
 EventBits_t xEventGroupWaitBits(EventGroupHandle_t group,EventBits_t bits,int clear,int all,unsigned timeout){ assert(atomic_load(&stop_requested)); wait_bits=bits; return bits; }
 int64_t get_tm_ms(void){ return now; }
-bool IN_is_activated(int pin,bool software){ return pin==NET_BUTTON && button_pressed; }
+bool IN_is_activated(int pin,bool software){ return pin==NET_BUTTON ? button_pressed : (pin==DONGLE_WAS || pin==DONGLE_DRY ? true : current_active); }
+bool IN_read_state(int pin,bool software,bool *active){ *active=IN_is_activated(pin,software); return current_valid; }
+bool machine_is_free(machine_t *machine){ return true; }
+bool machine_verify_boot(machine_t *machine){ return true; }
+bool machine_is_locked(machine_t *machine){ return machine->history.locked; }
+machine_err_t machine_set_locked(machine_t *machine,machine_bool_t locked){ machine->history.locked=locked; return MACHINE_OK; }
+bool dosing_get_state(dosing_state_t *state){ memset(state,0,sizeof(*state)); state->paired=state->online=state->report_valid=true; return true; }
 void OUT_activate(int pin){ relays[pin]=true; }
 void OUT_deactivate(int pin){ relays[pin]=false; }
 bool mcp_write(mcp23017_t *device,mcp_gpio_num_t pin,bool value){ outputs[pin]=value; if(!value) pump_on++; return true; }
@@ -84,6 +92,7 @@ int mqtt_publish(char *data,int topic){ return 1; }
 
 int main(void){
     washing.select=MACHINE_WASHING; dryer.select=MACHINE_DRYER;
+    washing.history.state=MACHINE_BUSY; current_active=true;
     for(int i=0;i<7;i++) outputs[i]=true;
     machine_pumps_t *pumps=&washing.history.stage[0].st_pumps;
     pumps->c=1; pumps->p[0]=MACHINE_PUMP_3; pumps->r[0]=1;
@@ -113,6 +122,14 @@ int main(void){
     assert(washing.history.state==MACHINE_FREE && dryer.history.state==MACHINE_FREE);
     assert(!washing.history.request.req && !dryer.history.request.req);
 
+    atomic_store(&stop_requested,false); stop_on_delay=false;
+    current_active=true; current_valid=true;
+    assert(wait_machine_busy_signal(&dryer));
+    current_valid=false; now=0;
+    assert(!wait_machine_busy_signal(&dryer) && now>=15000);
+    current_valid=true; current_active=false; now=0;
+    assert(!wait_machine_busy_signal(&dryer) && now>=15000);
+
     button_mode=true; button_pressed=true; now=0;
     if(!setjmp(done)) netbtn_task(NULL);
     assert(opened==1 && now<=12300);
@@ -129,7 +146,7 @@ with tempfile.TemporaryDirectory(prefix="placals-stop-test-") as directory:
         target.write_text('#include "mock.h"\n')
     (temp/"test.c").write_text(TEST)
     command=["cc","-std=c11","-Wall","-Wextra","-Werror","-Wno-unused-parameter","-Wno-unused-function","-ffunction-sections","-Wl,--gc-sections"]
-    for path in [temp,ROOT/"lib/machine",ROOT/"lib/mcp2307",ROOT/"lib/button",ROOT/"lib/config_portal",ROOT/"lib/factory_data",ROOT/"lib/fw_run",ROOT/"lib/utils"]:
+    for path in [temp,ROOT/"lib/machine",ROOT/"lib/mcp2307",ROOT/"lib/button",ROOT/"lib/config_portal",ROOT/"lib/dosing",ROOT/"lib/factory_data",ROOT/"lib/fw_run",ROOT/"lib/utils"]:
         command += ["-I",str(path)]
     subprocess.run(command+[str(temp/"test.c"),"-o",str(temp/"test")],check=True)
     subprocess.run([str(temp/"test")],check=True)

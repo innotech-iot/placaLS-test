@@ -30,6 +30,7 @@ typedef struct {
 } insert_coin_t;
 
 typedef struct {
+    /** RMS current thresholds in milliamperes; operating must exceed idle. */
     uint32_t operating;
     uint32_t idle;
 } current_t;

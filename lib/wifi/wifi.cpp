@@ -50,6 +50,7 @@ static bool connect_best_registered_network(factory_conf_t *conf){
 
     int best_rssi = -127;
     int best_network = -1;
+
     uint8_t best_bssid[6] = { 0 };
     int32_t best_channel = 0;
 

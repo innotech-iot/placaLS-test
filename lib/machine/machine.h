@@ -54,6 +54,9 @@ typedef enum {
     MACHINE_MEM_ERR,
     MACHINE_NO_RESPONSE_FROM_WASHING,
     MACHINE_NO_RESPONSE_FROM_DRYER,
+    MACHINE_CURRENT_ERR,
+    MACHINE_DOSING_ERR,
+    MACHINE_IO_ERR,
 
 } machine_sys_err_t;
 
@@ -133,12 +136,16 @@ machine_err_t machine_set_stage_pumps(
 
 machine_err_t machine_set_locked(machine_t *machine, machine_bool_t locked);
 machine_err_t machine_set_request(machine_select_t select, machine_request_t *request);
+/* Validate and persist the whole MQTT request while holding the machine mutex. */
+machine_err_t machine_submit_request(machine_t *machine, machine_request_t *request, const machine_stage_t *stages);
 
 machine_bool_t machine_get_request_from_history(machine_select_t select);
 machine_history_t machine_history(machine_t *machine);
 
 bool machine_is_locked(machine_t *machine);
 bool machine_is_free(machine_t *machine);
+/* A saved busy cycle remains paused until a valid physical current reading. */
+bool machine_verify_boot(machine_t *machine);
 
 void machines_run();
 void machines_finish();

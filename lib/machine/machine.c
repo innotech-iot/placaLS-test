@@ -5,15 +5,14 @@
 
 #include "machine.h"
 #include "IOs.h"
+#include "dosing.h"
 #include "macros/macros.h"
 
 #define PATH_SIZE sizeof("/lfs/machine/washing/history/metadata.bin")
 
 #define __machine_priv_lib__ static inline
 
-#define __machine_lock__()                                          \
-    (!machine->semph ||                                             \
-     xSemaphoreTake(machine->semph, pdMS_TO_TICKS(5000)) == pdTRUE)
+#define __machine_lock__() machine_lock_(machine)
 
 #define __machine_unlock__()                \
     do {                                    \
@@ -26,7 +25,18 @@ __machine_priv_lib__ machine_err_t format_history_(machine_select_t select);
 __machine_priv_lib__ machine_err_t load_history_metadata__bin_(machine_select_t select);
 __machine_priv_lib__ machine_err_t load_history_history__bin_(machine_t *machine, machine_select_t select);
 __machine_priv_lib__ machine_err_t save_history_history__bin_(machine_history_t *history, machine_select_t select);
+__machine_priv_lib__ machine_err_t save_machine_(machine_t *machine);
 __machine_priv_lib__ void create_path_(const char *dirname, machine_select_t select);
+
+__machine_priv_lib__ bool machine_lock_(machine_t *machine){
+    if(!machine->semph || xSemaphoreTake(machine->semph, pdMS_TO_TICKS(5000)) != pdTRUE){
+        machine->err = MACHINE_MEM_ERR;
+        machine->history.state = MACHINE_ERROR;
+        return false;
+    }
+
+    return true;
+}
 
 machine_t washing = __empty_mem__;
 machine_t dryer = __empty_mem__;
@@ -44,35 +54,62 @@ machine_err_t machine_setup(machine_t *machine, machine_select_t select){
 
     err = load_history_history__bin_(machine, select);
 
-    machine->software_mode = true;
+    machine->software_mode = false;
 
     machine->history.state = err ? MACHINE_ERROR : machine->history.state;
     machine->err = err ? MACHINE_MEM_ERR : MACHINE_SYS_OK;
     software_in[machine == &washing ? DONGLE_WAS : DONGLE_DRY].state = 1;
 
     machine->semph = xSemaphoreCreateMutex();
-    machine->boot_verify = true;
-
-    if(machine->history.state == MACHINE_BUSY){
-        if(machine_is_free(machine)){
-            __rstmem__(machine->history.stage, sizeof(machine->history.stage));
-            __rstmem__(&machine->history.request, sizeof(machine->history.request));
-
-            machine->history.stage_num = MACHINE_STAGE_I;
-            machine->history.start_oper_tm = 0;
-
-            machine_set_state(machine, MACHINE_FREE);
-        }
+    if(!machine->semph){
+        machine->history.state = MACHINE_ERROR;
+        machine->err = MACHINE_MEM_ERR;
+        return MACHINE_ERR_ALLOC_SEMPH;
     }
 
+    /* Pending commands are never replayed after a reboot. */
+    if(machine->history.request.req){
+        __rstmem__(&machine->history.request, sizeof(machine->history.request));
+        err = save_machine_(machine);
+    }
+
+    machine->boot_verify = machine->history.state == MACHINE_BUSY;
+    machine_verify_boot(machine);
     return err;
 }
 
+bool machine_verify_boot(machine_t *machine){
+    if(!machine->boot_verify){
+        return true;
+    }
+
+    bool active = false;
+    int input = machine->select == MACHINE_WASHING ? WASHING_STATE : DRYER_STATE;
+
+    if(!IN_read_state(input, false, &active)){
+        return false;
+    }
+
+    machine->boot_verify = false;
+
+    if(!active){
+        __rstmem__(machine->history.stage, sizeof(machine->history.stage));
+        __rstmem__(&machine->history.request, sizeof(machine->history.request));
+        machine->history.stage_num = MACHINE_STAGE_I;
+        machine->history.start_oper_tm = 0;
+        return machine_set_state(machine, MACHINE_FREE) == MACHINE_OK;
+    }
+
+    return true;
+}
+
 machine_err_t machine_set_stage(machine_t *machine, machine_stage_num_t stage_num){
-    __machine_lock__();
+    if(!__machine_lock__()){
+        return MACHINE_ERR_ALLOC_SEMPH;
+    }
 
     machine->history.stage_num = stage_num;
-    machine_err_t err = save_history_history__bin_(&machine->history, machine->select);
+    machine_err_t err = save_machine_(machine);
 
     if(err){
         machine->err = MACHINE_MEM_ERR;
@@ -85,10 +122,16 @@ machine_err_t machine_set_stage(machine_t *machine, machine_stage_num_t stage_nu
 }
 
 machine_err_t machine_set_state(machine_t *machine, machine_st_t state){
-    __machine_lock__();
+    if(!__machine_lock__()){
+        return MACHINE_ERR_ALLOC_SEMPH;
+    }
+
+    if(state == MACHINE_BUSY && machine->history.state == MACHINE_FREE){
+        __rstmem__(&machine->history.request, sizeof(machine->history.request));
+    }
 
     machine->history.state = state;
-    machine_err_t err = save_history_history__bin_(&machine->history, machine->select);
+    machine_err_t err = save_machine_(machine);
 
     if(err){
         machine->err = MACHINE_MEM_ERR;
@@ -105,13 +148,15 @@ machine_err_t machine_set_stage_pumps(
     machine_pumps_t *pumps, uint8_t counter, int64_t *timers,
     uint8_t *number_of_repetitions
 ){
-    __machine_lock__();
+    if(!__machine_lock__()){
+        return MACHINE_ERR_ALLOC_SEMPH;
+    }
 
     memset(machine->history.stage[st_num].st_pumps.p, MACHINE_PUMP_N, sizeof(machine_pumps_num_t[MAX_PUMPS_USED_PER_STAGE]));
     machine->history.stage[st_num].st_pumps.c = counter;
     memcpy(machine->history.stage[st_num].st_pumps.p, pumps, counter * sizeof(machine_pumps_num_t));
 
-    machine_err_t err = save_history_history__bin_(&machine->history, machine->select);
+    machine_err_t err = save_machine_(machine);
 
     if(err){
         machine->err = MACHINE_MEM_ERR;
@@ -124,10 +169,12 @@ machine_err_t machine_set_stage_pumps(
 }
 
 machine_err_t machine_set_pump_used(machine_t *machine, machine_stage_num_t stage_num, uint8_t pump){
-    __machine_lock__();
+    if(!__machine_lock__()){
+        return MACHINE_ERR_ALLOC_SEMPH;
+    }
     machine->history.stage[stage_num].st_pumps.u[pump] = 1;
 
-    machine_err_t err = save_history_history__bin_(&machine->history, machine->select);
+    machine_err_t err = save_machine_(machine);
 
     if(err){
         machine->err = MACHINE_MEM_ERR;
@@ -141,20 +188,51 @@ machine_err_t machine_set_pump_used(machine_t *machine, machine_stage_num_t stag
 
 machine_err_t machine_set_request(machine_select_t select, machine_request_t *request){
     machine_t *machine = select == MACHINE_WASHING ? &washing : &dryer;
-    __machine_lock__();
+    if(!__machine_lock__()){
+        return MACHINE_ERR_ALLOC_SEMPH;
+    }
 
     machine->history.request.req = request->req;
     machine->history.request.coins = request->coins;
 
-    machine_err_t err = save_history_history__bin_(&machine->history, machine->select);
+    machine_err_t err = save_machine_(machine);
     __machine_unlock__();
 
     return err;
 }
 
+machine_err_t machine_submit_request(machine_t *machine, machine_request_t *request, const machine_stage_t *stages){
+    if(!__machine_lock__()){
+        return MACHINE_ERR_ALLOC_SEMPH;
+    }
+
+    dosing_state_t dosing = { 0 };
+    int input = machine->select == MACHINE_WASHING ? WASHING_STATE : DRYER_STATE;
+
+    if(machine->history.state != MACHINE_FREE || machine->history.locked || machine->history.request.req ||
+       washing.history.state == MACHINE_ERROR || dryer.history.state == MACHINE_ERROR ||
+       washing.err != MACHINE_SYS_OK || dryer.err != MACHINE_SYS_OK ||
+       IN_is_activated(input, false) || !dosing_get_state(&dosing) || !dosing.paired ||
+       !dosing.report_valid || !dosing.online){
+        __machine_unlock__();
+        return MACHINE_ERR_INVALID_STATE;
+    }
+
+    if(stages){
+        memcpy(machine->history.stage, stages, sizeof(machine->history.stage));
+    }
+
+    machine->history.request = *request;
+    machine_err_t err = save_machine_(machine);
+    __machine_unlock__();
+    return err;
+}
+
 machine_bool_t machine_get_request_from_history(machine_select_t select){
     machine_t *machine = select == MACHINE_WASHING ? &washing : &dryer;
-    __machine_lock__();
+    if(!__machine_lock__()){
+        return true;
+    }
 
     machine_bool_t req = machine->history.request.req;
     __machine_unlock__();
@@ -163,7 +241,12 @@ machine_bool_t machine_get_request_from_history(machine_select_t select){
 }
 
 machine_history_t machine_history(machine_t *machine){
-    __machine_lock__();
+    if(!__machine_lock__()){
+        machine_history_t failed = { 0 };
+        failed.state = MACHINE_ERROR;
+        failed.locked = true;
+        return failed;
+    }
     machine_history_t h_copy;
     memcpy(&h_copy, &machine->history, sizeof(h_copy));
     __machine_unlock__();
@@ -172,7 +255,9 @@ machine_history_t machine_history(machine_t *machine){
 }
 
 bool machine_is_locked(machine_t *machine){
-    __machine_lock__();
+    if(!__machine_lock__()){
+        return true;
+    }
     bool locked = machine->history.locked;
     __machine_unlock__();
 
@@ -180,7 +265,9 @@ bool machine_is_locked(machine_t *machine){
 }
 
 bool machine_is_free(machine_t *machine){
-    __machine_lock__();
+    if(!__machine_lock__()){
+        return false;
+    }
     bool free = !IN_is_activated(machine->select == MACHINE_WASHING ? WASHING_STATE : DRYER_STATE, machine->software_mode);
     __machine_unlock__();
 
@@ -188,9 +275,11 @@ bool machine_is_free(machine_t *machine){
 }
 
 machine_err_t machine_set_locked(machine_t *machine, machine_bool_t locked){
-    __machine_lock__();
+    if(!__machine_lock__()){
+        return MACHINE_ERR_ALLOC_SEMPH;
+    }
     machine->history.locked = locked;
-    machine_err_t err = save_history_history__bin_(&machine->history, machine->select);
+    machine_err_t err = save_machine_(machine);
 
     if(err){
         machine->err = MACHINE_MEM_ERR;
@@ -245,20 +334,38 @@ __machine_priv_lib__ machine_err_t load_history_history__bin_(machine_t *machine
     return nread != 1 ? MACHINE_ERR_LOAD_HISTORY : MACHINE_OK;
 }
 
+__machine_priv_lib__ machine_err_t save_machine_(machine_t *machine){
+    machine_err_t err = save_history_history__bin_(&machine->history, machine->select);
+
+    if(err){
+        machine->err = MACHINE_MEM_ERR;
+        machine->history.state = MACHINE_ERROR;
+    }
+
+    return err;
+}
+
 __machine_priv_lib__ machine_err_t save_history_history__bin_(machine_history_t *history, machine_select_t select){
     char path[PATH_SIZE] = __empty_mem__;
+    char temp_path[PATH_SIZE] = __empty_mem__;
     sprintf(path, "/lfs/machine/%s/history/history.bin", select == MACHINE_WASHING ? "washing" : "dryer");
+    sprintf(temp_path, "/lfs/machine/%s/history/history.tmp", select == MACHINE_WASHING ? "washing" : "dryer");
 
-    FILE *history_bin = fopen(path, "wb");
+    FILE *history_bin = fopen(temp_path, "wb");
 
     if(!history_bin){
         return MACHINE_ERR_OPEN_HISTORY;
     }
 
     size_t nwritten = fwrite(history, sizeof(*history), 1, history_bin);
-    fclose(history_bin);
+    int closed = fclose(history_bin);
 
-    return nwritten != 1 ? MACHINE_ERR_SAVE_HISTORY : MACHINE_OK;
+    if(nwritten != 1 || closed || rename(temp_path, path)){
+        remove(temp_path);
+        return MACHINE_ERR_SAVE_HISTORY;
+    }
+
+    return MACHINE_OK;
 }
 
 __machine_priv_lib__ machine_err_t format_history_(machine_select_t select){
